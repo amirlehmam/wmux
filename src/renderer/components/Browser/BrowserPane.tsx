@@ -20,7 +20,7 @@ import {
 } from '../../../shared/browser-history';
 import '../../styles/browser.css';
 
-interface BrowserPaneProps {
+export interface BrowserPaneProps {
   onMoveToWorkspace?: () => void;
   initialUrl?: string;
   surfaceId: string;

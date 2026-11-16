@@ -866,6 +866,14 @@ export interface BrowserPrefs {
    * only the unprompted navigation.
    */
   autoOpenDevServer: boolean;
+  /**
+   * Unmount a browser surface's webview once it has been hidden this many
+   * minutes (another workspace, a background tab), giving its page process
+   * back; it reloads from the remembered URL and history when shown again.
+   * 0 = off, the default: a hibernated surface cannot be driven by
+   * `wmux browser` until it is shown. See utils/browser-hibernation.ts.
+   */
+  hibernateHiddenAfterMinutes: number;
 }
 
 export const DEFAULT_BROWSER_PREFS: BrowserPrefs = {
@@ -875,6 +883,7 @@ export const DEFAULT_BROWSER_PREFS: BrowserPrefs = {
   openLinksExternally: false,
   defaultUrl: '',
   autoOpenDevServer: true,
+  hibernateHiddenAfterMinutes: 0,
 };
 
 // ─── Prompt settings (issue #207) ─────────────────────────────────────────────

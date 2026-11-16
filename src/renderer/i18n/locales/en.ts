@@ -380,6 +380,10 @@ export const en = {
   'settings.browser.openLinksExternally': 'Open links in the system browser',
   'settings.browser.openLinksExternallyHint': 'Clicked links in terminals and markdown go to your default browser instead of the wmux panel. Ctrl+click always does the opposite.',
   'settings.browser.mouseAppLinksHint': 'In a pane whose program uses the mouse (OpenCode, vim with mouse on), a plain click belongs to that program. Ctrl+click opens the link with the setting above.',
+  'settings.browser.memorySection': 'Memory',
+  'settings.browser.hibernateAfter': 'Hibernate hidden browsers after (minutes)',
+  'settings.browser.hibernateAfterHint':
+    'A browser tab or panel you have not looked at for this long closes its page process, and reloads its page when you show it again. Back/Forward survive; scroll position and unsaved form input do not. While hibernated, `wmux browser` commands cannot reach it. 0 keeps every browser loaded.',
   'settings.browser.devToolsSection': 'Developer Tools',
   'settings.browser.devToolsIcon': 'DevTools icon',
   'settings.browser.devToolsIcon.default': 'Default',
