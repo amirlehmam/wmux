@@ -1,9 +1,9 @@
-# wmux-plugin-version: 2
+# wmux-plugin-version: 3
 """wmux status reporting for Hermes Agent.
 
-Auto-installed by wmux to <HERMES_HOME>/plugins/wmux/ (hermes-context.ts) under
-the Status hooks consent, and enabled with `hermes plugins enable wmux`.
-No-ops entirely outside a wmux pane (WMUX != "1" or no WMUX_SURFACE_ID).
+Auto-installed by wmux to <HERMES_HOME>/plugins/wmux/ (and each profile's
+plugins/wmux/) by hermes-context.ts under the Status hooks consent, and enabled
+with `hermes plugins enable wmux`.
 
 -- What it does ---------------------------------------------------------------
 
@@ -13,7 +13,7 @@ already understands and handed to wmux's own hook helper (wmux-hook.js, next to
 $WMUX_CLI), so notifications, "Needs you", the sidebar's working/idle state, the
 prompt log and the diff refresh all take the path Claude Code's hooks take:
 
-  subagent_start           -> (marks the child session; sends nothing)
+  subagent_start           -> (records the child's parent; sends nothing)
   on_session_start         -> SessionStart
   pre_llm_call             -> UserPromptSubmit  (a turn started; the human replied)
   pre_tool_call            -> PreToolUse
@@ -25,17 +25,40 @@ prompt log and the diff refresh all take the path Claude Code's hooks take:
 A block is retracted the way Claude Code's is (#399): the prompting tool call's
 PostToolUse, matched by its `tool_use_id`, or the turn's Stop.
 
+-- Which pane -------------------------------------------------------------------
+
+Hermes runs every session in ONE shared gateway process, whatever terminal the
+`hermes` client was typed into. The gateway's os.environ belongs to whichever
+pane happened to start it, so WMUX_SURFACE_ID there names the wrong pane (or a
+pane that no longer exists) for every other session.
+
+The right pane is the CLIENT's. A shell-launched client sends its allowlisted
+environment with the session (`agent.session_client_env`), and wmux adds the
+WMUX_* routing names to `terminal.client_env_passthrough` so they travel. Each
+hook reads that session's bound client env; a session id seen with it is
+remembered, so a hook fired where the env is not bound (a worker thread) still
+lands in the right pane, and a delegated child reports into its parent's pane.
+
+A session with no client env (the desktop app, a messaging gateway) belongs to
+no pane and reports nothing. Only a Hermes too old to have per-session client
+envs (one process per client) falls back to os.environ.
+
+The pipe token is a credential, so Hermes never lets it travel; it is read from
+wmux's token file, which is the same for every pane of one wmux instance.
+
 -- Rules ----------------------------------------------------------------------
 
 - Never forward a session id. wmux files an id with no provider as Claude's,
   and a restore would type `claude --resume <hermes-id>`.
-- Subagents (delegate_task) run in-process and fire the same hooks under their
-  own session id. Their tool events carry `agent_id` so they never retract the
-  main thread's block, their prompt is not a user prompt, and their turn end is
+- Subagents (delegate_task) fire the same hooks under their own session id.
+  Their tool events carry `agent_id` so they never retract the main thread's
+  block, their prompt is not a user prompt, and their turn end is
   SubagentStop, never the parent's Stop.
-- Hook processes run one at a time, in order, on a worker thread: wmux orders
-  reports by the time each helper process started, and two racing helpers
-  could otherwise deliver a PreToolUse after the Stop that followed it.
+- Tool events outside a main-thread turn are dropped: Hermes's post-turn
+  memory/skill review fork shares the main session id but fires no turn start
+  or end, and would leave the pane "working" after the Stop.
+- Hook processes for one pane run one at a time, in order, on a worker thread:
+  wmux orders reports by the time each helper process started.
 - Nothing here may raise into Hermes or block a turn.
 """
 
@@ -53,6 +76,13 @@ _MAX_MESSAGE = 300
 _TOOL_EVENTS = {"PreToolUse", "PostToolUse"}
 # Queued tool events past which further ones are dropped (lifecycle events never are).
 _TOOL_BACKLOG = 64
+# Bound on each remembered session table.
+_MAX_ROUTES = 2048
+
+# The client env names that pick a pane. Kept in step with HERMES_ROUTING_ENV in
+# hermes-context.ts, which adds them to `terminal.client_env_passthrough`.
+_ROUTING_ENV = ("WMUX", "WMUX_SURFACE_ID", "WMUX_CLI", "WMUX_NODE", "WMUX_NODE_ELECTRON",
+                "WMUX_PIPE", "WMUX_INSTANCE")
 
 # Hermes tool name -> the Claude Code name wmux's sidebar and diff view know.
 _TOOL_NAMES = {
@@ -77,50 +107,138 @@ _NOTIFY = {
 }
 
 
-def _active() -> bool:
-    return os.environ.get("WMUX") == "1" and bool(os.environ.get("WMUX_SURFACE_ID"))
+# --- Which pane ------------------------------------------------------------------
+
+_NO_CLIENT_ENV = object()
 
 
-def _hook_command():
-    """[runtime, wmux-hook.js] and the env to run it with, or None."""
-    cli = os.environ.get("WMUX_CLI", "")
-    if not cli:
+def _bound_client_env():
+    """The session's client env, None when the session has none, or _NO_CLIENT_ENV
+    when this Hermes predates per-session client envs (one process per client)."""
+    try:
+        from agent.session_client_env import bound_client_env
+    except Exception:
+        return _NO_CLIENT_ENV
+    try:
+        return bound_client_env()
+    except Exception:
         return None
-    script = os.path.join(os.path.dirname(cli), "wmux-hook.js")
-    if not os.path.isfile(script):
-        return None
-    env = dict(os.environ)
-    node = os.environ.get("WMUX_NODE") or "node"
-    if os.environ.get("WMUX_NODE_ELECTRON") == "1":
-        env["ELECTRON_RUN_AS_NODE"] = "1"
-    return [node, script], env
 
+
+def _pane_from(env):
+    """The routing values when `env` is a wmux pane's, else None."""
+    if not env or env.get("WMUX") != "1" or not env.get("WMUX_SURFACE_ID") or not env.get("WMUX_CLI"):
+        return None
+    return tuple((name, env.get(name, "")) for name in _ROUTING_ENV)
+
+
+_lock = threading.Lock()
+_routes: dict = {}      # session id -> pane (None: a session known not to be in a pane)
+_parents: dict = {}     # child session id -> parent session id
+_children: set = set()  # delegated child session ids
+_reporters: dict = {}   # surface id -> _Reporter
+
+
+def _remember(table: dict, key, value) -> None:
+    if key not in table and len(table) >= _MAX_ROUTES:
+        for old in list(table)[: _MAX_ROUTES // 4]:
+            table.pop(old, None)
+    table[key] = value
+
+
+def _session(kwargs: dict) -> str:
+    sid = kwargs.get("session_id")
+    return sid if isinstance(sid, str) else ""
+
+
+def _route(sid: str):
+    """The pane this hook belongs to, or None."""
+    env = _bound_client_env()
+    with _lock:
+        if env is _NO_CLIENT_ENV:
+            return _pane_from(os.environ)
+        if env is not None:
+            pane = _pane_from(env)
+            if sid:
+                _remember(_routes, sid, pane)
+            return pane
+        if sid in _routes:
+            return _routes[sid]
+        parent = _parents.get(sid)
+        return _routes.get(parent) if parent else None
+
+
+def _reporter_for(pane):
+    if pane is None:
+        return None
+    surface = dict(pane)["WMUX_SURFACE_ID"]
+    with _lock:
+        rep = _reporters.get(surface)
+        if rep is None or rep.pane != pane:
+            if rep is not None:
+                rep.close()
+            rep = _Reporter(pane)
+            _reporters[surface] = rep
+        return rep
+
+
+def _is_child(sid: str) -> bool:
+    with _lock:
+        return bool(sid) and sid in _children
+
+
+def _read_pipe_token(instance: str) -> str:
+    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+    path = os.path.join(base, "wmux" + (f"-{instance}" if instance else ""), "pipe-token")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+# --- Reporting -------------------------------------------------------------------
 
 class _Reporter:
-    def __init__(self, base, env):
-        self._base = base
-        self._env = env
-        self._queue: "queue.Queue" = queue.Queue()
-        self._lock = threading.Lock()
-        self.children: set = set()
-        # A main-thread turn is running. Tool events outside one come from
-        # Hermes's post-turn background review fork, which shares the main
-        # session id but fires no turn start or end, so it would leave the
-        # pane "working" after the Stop.
+    """One pane's ordered queue of hook-helper runs."""
+
+    def __init__(self, pane):
+        self.pane = pane
+        values = dict(pane)
+        self.base = None
+        script = os.path.join(os.path.dirname(values["WMUX_CLI"]), "wmux-hook.js")
+        if os.path.isfile(script):
+            self.base = [values.get("WMUX_NODE") or "node", script]
+        # The gateway's own WMUX_* values name some other pane: replace them all.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("WMUX")}
+        env.update({k: v for k, v in values.items() if v})
+        token = _read_pipe_token(values.get("WMUX_INSTANCE", "")) or os.environ.get("WMUX_PIPE_TOKEN", "")
+        if token:
+            env["WMUX_PIPE_TOKEN"] = token
+        if values.get("WMUX_NODE_ELECTRON") == "1":
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+        self.env = env
+        # A main-thread turn is running; see the module header.
         self.active = False
-        threading.Thread(target=self._run, name="wmux-hooks", daemon=True).start()
+        self._queue: "queue.Queue" = queue.Queue()
+        self._closed = False
+        if self.base:
+            threading.Thread(target=self._run, name="wmux-hooks", daemon=True).start()
+
+    def close(self) -> None:
+        self._closed = True
+        self._queue.put((None, None))
 
     def send(self, event: str, payload: dict) -> None:
-        if event in _TOOL_EVENTS:
-            # Tool events are the only ones dropped when wmux falls behind:
-            # a lost Stop, SessionEnd or Notification would strand the pane.
-            if self._queue.qsize() >= _TOOL_BACKLOG:
-                return
-            self._queue.put_nowait((event, payload))
+        if not self.base or self._closed:
             return
+        if event in _TOOL_EVENTS and self._queue.qsize() >= _TOOL_BACKLOG:
+            return  # never drop a Stop, SessionEnd or Notification
         self._queue.put((event, payload))
 
     def flush(self, timeout: float = 8.0) -> None:
+        if not self.base or self._closed:
+            return
         done = threading.Event()
         self._queue.put((None, done))
         done.wait(timeout)
@@ -129,6 +247,8 @@ class _Reporter:
         while True:
             event, payload = self._queue.get()
             if event is None:
+                if payload is None:
+                    return
                 payload.set()
                 continue
             self._spawn(event, payload)
@@ -137,11 +257,11 @@ class _Reporter:
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
         try:
             proc = subprocess.Popen(
-                self._base + ["--event", event],
+                self.base + ["--event", event],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                env=self._env,
+                env=self.env,
                 creationflags=flags,
             )
             try:
@@ -151,20 +271,6 @@ class _Reporter:
                 proc.wait()
         except Exception:
             pass
-
-    def is_child(self, session_id) -> bool:
-        """A subagent's session: one whose pre_llm_call named a parent.
-
-        Only that positive evidence counts. A session id merely different from
-        the last one seen is not a child: compaction continues the main
-        session under a new id mid-turn.
-        """
-        sid = session_id if isinstance(session_id, str) else ""
-        with self._lock:
-            return bool(sid) and sid in self.children
-
-
-_reporter = None
 
 
 def _tool_payload(kwargs: dict, child: bool) -> dict:
@@ -177,49 +283,65 @@ def _tool_payload(kwargs: dict, child: bool) -> dict:
     if name in _EDIT_TOOLS and isinstance(args, dict) and isinstance(args.get("path"), str):
         payload["tool_input"] = {"file_path": args["path"]}
     if child:
-        sid = kwargs.get("session_id")
-        if isinstance(sid, str) and sid:
-            payload["agent_id"] = sid[:128]
-            payload["agent_type"] = "subagent"
+        payload["agent_id"] = _session(kwargs)[:128]
+        payload["agent_type"] = "subagent"
     return payload
 
 
+# --- Hooks -----------------------------------------------------------------------
+
 def _on_subagent_start(**kwargs):
     # Fires in the parent before the child runs, so the child's own
-    # on_session_start (which carries no parent id) is recognised as a child's.
-    sid = kwargs.get("child_session_id")
-    if isinstance(sid, str) and sid:
-        with _reporter._lock:
-            _reporter.children.add(sid)
+    # on_session_start (which carries no parent id) is recognised as a child's,
+    # and the child reports into its parent's pane.
+    child = kwargs.get("child_session_id")
+    parent = kwargs.get("parent_session_id")
+    if not isinstance(child, str) or not child:
+        return
+    with _lock:
+        _children.add(child)
+        if isinstance(parent, str) and parent:
+            _remember(_parents, child, parent)
 
 
 def _on_session_start(**kwargs):
-    if _reporter.is_child(kwargs.get("session_id")):
+    sid = _session(kwargs)
+    if _is_child(sid):
         return
-    _reporter.send("SessionStart", {})
+    rep = _reporter_for(_route(sid))
+    if rep:
+        rep.send("SessionStart", {})
 
 
 def _on_pre_llm_call(**kwargs):
-    sid = kwargs.get("session_id") if isinstance(kwargs.get("session_id"), str) else ""
-    if kwargs.get("parent_session_id"):
+    sid = _session(kwargs)
+    parent = kwargs.get("parent_session_id")
+    if parent:
         if sid:
-            with _reporter._lock:
-                _reporter.children.add(sid)
+            with _lock:
+                _children.add(sid)
+                if isinstance(parent, str):
+                    _remember(_parents, sid, parent)
         return
-    if _reporter.is_child(sid):
+    if _is_child(sid):
         return
-    _reporter.active = True
+    rep = _reporter_for(_route(sid))
+    if not rep:
+        return
+    rep.active = True
     payload = {}
     msg = kwargs.get("user_message")
     if isinstance(msg, str) and msg.strip():
         payload["prompt"] = msg[:_MAX_PROMPT]
-    _reporter.send("UserPromptSubmit", payload)
+    rep.send("UserPromptSubmit", payload)
 
 
 def _tool_event(event: str, kwargs: dict) -> None:
-    if not _reporter.active:
+    sid = _session(kwargs)
+    rep = _reporter_for(_route(sid))
+    if not rep or not rep.active:
         return
-    _reporter.send(event, _tool_payload(kwargs, _reporter.is_child(kwargs.get("session_id"))))
+    rep.send(event, _tool_payload(kwargs, _is_child(sid)))
 
 
 def _on_pre_tool_call(**kwargs):
@@ -232,31 +354,40 @@ def _on_post_tool_call(**kwargs):
 
 
 def _on_human_input_request(**kwargs):
+    rep = _reporter_for(_route(_session(kwargs)))
+    if not rep:
+        return
     kind = kwargs.get("kind") if isinstance(kwargs.get("kind"), str) else ""
     ntype, text = _NOTIFY.get(kind, ("permission_prompt", "Hermes needs you"))
     prompt = kwargs.get("prompt")  # force-redacted by Hermes
     if isinstance(prompt, str) and prompt.strip():
         text = f"{text}: {' '.join(prompt.split())}"
-    _reporter.send("Notification", {"message": text[:_MAX_MESSAGE], "notification_type": ntype})
+    rep.send("Notification", {"message": text[:_MAX_MESSAGE], "notification_type": ntype})
 
 
 def _on_session_end(**kwargs):
-    sid = kwargs.get("session_id") if isinstance(kwargs.get("session_id"), str) else ""
-    if _reporter.is_child(sid):
-        with _reporter._lock:
-            _reporter.children.discard(sid)
-        _reporter.send("SubagentStop", {"agent_id": sid[:128], "agent_type": "subagent"})
+    sid = _session(kwargs)
+    rep = _reporter_for(_route(sid))
+    if not rep:
         return
-    _reporter.active = False
-    _reporter.send("Stop", {})
+    if _is_child(sid):
+        with _lock:
+            _children.discard(sid)
+        rep.send("SubagentStop", {"agent_id": sid[:128], "agent_type": "subagent"})
+        return
+    rep.active = False
+    rep.send("Stop", {})
 
 
 def _on_session_finalize(**kwargs):
-    sid = kwargs.get("session_id") if isinstance(kwargs.get("session_id"), str) else ""
-    if _reporter.is_child(sid):
+    sid = _session(kwargs)
+    if _is_child(sid):
         return
-    _reporter.send("SessionEnd", {})
-    _reporter.flush()  # Hermes may be exiting: deliver before the daemon thread dies
+    rep = _reporter_for(_route(sid))
+    if not rep:
+        return
+    rep.send("SessionEnd", {})
+    rep.flush()  # Hermes may be exiting: deliver before the daemon thread dies
 
 
 _HOOKS = {
@@ -283,12 +414,8 @@ def _guarded(fn):
 
 
 def register(ctx):
-    global _reporter
-    if not _active():
-        return
-    command = _hook_command()
-    if command is None:
-        return
-    _reporter = _Reporter(*command)
+    # Always registered: the gateway that loads this plugin may have been
+    # started outside wmux and still serve sessions typed into wmux panes.
+    # Every hook is a no-op for a session that is not in a pane.
     for name, fn in _HOOKS.items():
         ctx.register_hook(name, _guarded(fn))

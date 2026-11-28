@@ -134,9 +134,11 @@ export const INTEGRATION_CONSENT_DETAIL =
   '      an omp extension that reports foreground and background job state\n' +
   '  • ~/.gemini/config/plugins/wmux/ (only if the Antigravity CLI is installed)\n' +
   '      an agy plugin of wmux\'s own that reports each pane\'s conversation\n' +
-  '  • %LOCALAPPDATA%\\hermes\\plugins\\wmux\\ (~/.hermes/plugins/wmux/ elsewhere; only if\n' +
-  '      Hermes Agent is installed) — a plugin of wmux\'s own that reports status,\n' +
-  '      enabled with Hermes\'s own `hermes plugins enable wmux`\n' +
+  '  • %LOCALAPPDATA%\\hermes\\plugins\\wmux\\ and each Hermes profile\'s plugins\\wmux\\\n' +
+  '      (~/.hermes/… elsewhere; only if Hermes Agent is installed) — a plugin of wmux\'s\n' +
+  '      own that reports status, enabled with Hermes\'s own `hermes plugins enable wmux`;\n' +
+  '      the WMUX_* pane names are added to Hermes\'s terminal.client_env_passthrough\n' +
+  '      with `hermes config set` so each session reports into its own pane\n' +
   '  • ~/.config/opencode/plugin/wmux.js\n' +
   '      the wmux orchestrator plugin for OpenCode\n' +
   '  • ~/.claude/settings.json\n' +
@@ -205,7 +207,7 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       // the same job Claude's SessionStart hook does from this toggle.
       // Hermes's plugin may run `hermes plugins enable wmux`, so it is not awaited.
       if (enabled) { ensureClaudeHooks(); ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); void ensureHermesPlugin(); }
-      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); removeHermesPlugin(); }
+      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); void removeHermesPlugin(); }
       // Claude Code inside WSL distros (#428): the same hooks in each RUNNING
       // distro's ~/.claude/settings.json, in both directions. Asynchronous, and
       // it never wakes a stopped distro, so a stopped one is reconciled when it
