@@ -181,6 +181,9 @@ export const cs: Translation = {
   'surfaceTab.lockPane': 'Zamknout panel',
   'surfaceTab.unlockPane': 'Odemknout panel',
   'surfaceTab.lockedTooltip': 'Panel je zamčený: nelze do něj spouštět agenty ani přesouvat karty. Kliknutím odemknete.',
+  'surfaceTab.lockSize': 'Zamknout velikost',
+  'surfaceTab.unlockSize': 'Odemknout velikost',
+  'surfaceTab.sizeLockedTooltip': 'Velikost zamčena: rozdělení, oddělovače ani rozvržení tento panel nezmění. Kliknutím odemknete.',
   // Úvodní příručka (overlay)
   'tutorial.skip': 'Přeskočit',
   'tutorial.previous': 'Zpět',

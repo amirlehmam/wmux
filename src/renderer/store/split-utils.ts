@@ -167,6 +167,7 @@ function applyMintedIds(template: SplitNode, idMap: Map<SurfaceId, SurfaceId>): 
       }),
       activeSurfaceIndex: template.activeSurfaceIndex,
       ...(template.locked ? { locked: true } : {}),
+      ...(template.sizeLocked ? { sizeLocked: true } : {}),
     };
   }
   return {
@@ -197,7 +198,9 @@ export function splitNode(
   shell?: string,
 ): SplitNode {
   if (tree.type === 'leaf') {
-    if (tree.paneId !== targetPaneId) return tree;
+    // A size-locked pane (#481) is never halved. Answering the same tree is the
+    // "nothing was split" every caller already checks for.
+    if (tree.paneId !== targetPaneId || tree.sizeLocked === true) return tree;
     const newLeaf = createLeaf(newPaneId, surfaceType);
     if (shell && surfaceType === 'terminal') newLeaf.surfaces[0].shell = shell;
     return {
@@ -281,6 +284,12 @@ function branchContainsPaneId(node: SplitNode, paneId: PaneId): boolean {
     branchContainsPaneId(node.children[1], paneId);
 }
 
+/** True when any leaf under `node` is size-locked (#481). */
+export function hasSizeLockedLeaf(node: SplitNode): boolean {
+  if (node.type === 'leaf') return node.sizeLocked === true;
+  return hasSizeLockedLeaf(node.children[0]) || hasSizeLockedLeaf(node.children[1]);
+}
+
 export function updateRatio(
   tree: SplitNode,
   leftPaneId: PaneId,
@@ -298,6 +307,9 @@ export function updateRatio(
   const rightHasRight = branchContainsPaneId(right, rightPaneId);
 
   if ((leftHasLeft && rightHasRight) || (leftHasRight && rightHasLeft)) {
+    // This divider resizes every leaf under it, so a size-locked one (#481)
+    // freezes it. SplitContainer greys the divider out for the same reason.
+    if (hasSizeLockedLeaf(tree)) return tree;
     return { ...tree, ratio: clampRatio(newRatio) };
   }
 
@@ -581,21 +593,28 @@ export function buildGridLayout(
   anchorPaneId: PaneId,
   count: number,
   surfaceType: SurfaceType = 'terminal',
-): { tree: SplitNode; newPaneIds: PaneId[] } {
-  if (count < 2) return { tree, newPaneIds: [] };
+): { tree: SplitNode; newPaneIds: PaneId[]; cols: number; rows: number } {
+  const unchanged = { tree, newPaneIds: [], cols: 1, rows: 1 };
+  if (count < 2) return unchanged;
 
   const anchor = findLeaf(tree, anchorPaneId);
-  if (!anchor) return { tree, newPaneIds: [] };
+  if (!anchor) return unchanged;
 
   // Absorb surfaces from every OTHER existing pane into the anchor as extra
   // tabs. The anchor's original surfaces come first, so its active tab index
   // still points at the orchestrator's own surface after the merge.
-  const allPaneIds = getAllPaneIds(tree);
+  //
+  // A pane locked against agents (#481) is not absorbed: moving its tabs out
+  // would dissolve the pane and its lock with it. It keeps a cell of its own,
+  // right after the anchor, with its tabs and its lock.
   const absorbedSurfaces: typeof anchor.surfaces = [];
-  for (const pid of allPaneIds) {
+  const keptCells: SplitNode[] = [];
+  for (const pid of getAllPaneIds(tree)) {
     if (pid === anchorPaneId) continue;
     const otherLeaf = findLeaf(tree, pid);
-    if (otherLeaf?.surfaces) absorbedSurfaces.push(...otherLeaf.surfaces);
+    if (!otherLeaf) continue;
+    if (otherLeaf.locked === true) keptCells.push(otherLeaf);
+    else absorbedSurfaces.push(...otherLeaf.surfaces);
   }
 
   const mergedAnchor: SplitNode & { type: 'leaf' } = {
@@ -604,23 +623,20 @@ export function buildGridLayout(
     activeSurfaceIndex: anchor.activeSurfaceIndex,
   };
 
-  const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-
-  const cells: SplitNode[] = [];
+  const cells: SplitNode[] = [mergedAnchor, ...keptCells];
   const newPaneIds: PaneId[] = [];
-  for (let i = 0; i < count; i++) {
-    if (i === 0) {
-      cells.push(mergedAnchor);
-    } else {
-      const id = `pane-${uuid()}` as PaneId;
-      newPaneIds.push(id);
-      cells.push(createLeaf(id, surfaceType));
-    }
+  for (let i = 1; i < count; i++) {
+    const id = `pane-${uuid()}` as PaneId;
+    newPaneIds.push(id);
+    cells.push(createLeaf(id, surfaceType));
   }
 
-  // Replace the entire workspace tree with the grid. Other panes' containers
-  // are discarded; their surfaces already live inside mergedAnchor.
-  return { tree: buildGridFromCells(cells, cols), newPaneIds };
+  const cols = Math.max(1, Math.ceil(Math.sqrt(cells.length)));
+  const rows = Math.ceil(cells.length / cols);
+
+  // Replace the entire workspace tree with the grid. Other unlocked panes'
+  // containers are discarded; their surfaces already live inside mergedAnchor.
+  return { tree: buildGridFromCells(cells, cols), newPaneIds, cols, rows };
 }
 
 // Row-major grid of pre-built cells, `cols` per row; a short last row gets

@@ -172,6 +172,9 @@ export const hi: Translation = {
   'surfaceTab.lockPane': 'पैन लॉक करें',
   'surfaceTab.unlockPane': 'पैन अनलॉक करें',
   'surfaceTab.lockedTooltip': 'पैन लॉक है: एजेंट और खींचे गए टैब इसमें नहीं आ सकते। अनलॉक करने के लिए क्लिक करें।',
+  'surfaceTab.lockSize': 'आकार लॉक करें',
+  'surfaceTab.unlockSize': 'आकार अनलॉक करें',
+  'surfaceTab.sizeLockedTooltip': 'आकार लॉक है: विभाजन, डिवाइडर और लेआउट इस पैन को जैसा है वैसा ही छोड़ते हैं। अनलॉक करने के लिए क्लिक करें।',
   // ट्यूटोरियल ओवरले
   'tutorial.skip': 'छोड़ें',
   'tutorial.previous': 'पिछला',

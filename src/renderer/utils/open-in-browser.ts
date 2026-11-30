@@ -1,6 +1,6 @@
 import { useStore } from '../store';
-import { splitNode, getAllPaneIds } from '../store/split-utils';
-import { unlockedPaneIds } from '../store/pane-lock';
+import { splitNode } from '../store/split-utils';
+import { resizablePaneIds, unlockedPaneIds } from '../store/pane-lock';
 import { PaneId, SplitNode, SurfaceRef, WorkspaceId } from '../../shared/types';
 import { v4 as uuid } from 'uuid';
 
@@ -66,8 +66,8 @@ export function openInWmuxBrowser(url: string, opts?: { invert?: boolean }): voi
   }
 
   // No browser — split a new pane to the right with a browser surface
-  const paneIds = getAllPaneIds(ws.splitTree);
-  const targetPaneId = paneIds[0];
+  // The first pane that may be split: a size-locked one keeps its size (#481).
+  const targetPaneId = resizablePaneIds(ws.splitTree)[0];
   if (!targetPaneId) {
     window.wmux?.system?.openExternal?.(url);
     return;

@@ -7,8 +7,14 @@ export type SurfaceId = `surf-${string}`;
 export type WindowId = `win-${string}`;
 
 // Split tree
+//
+// A leaf carries two independent locks (issue #481). `locked` keeps agents and
+// moved tabs out; its name predates the split, so sessions saved before it keep
+// their meaning with no migration. `sizeLocked` keeps the pane's size and place:
+// splitting it, dragging a divider that would resize it and the layout verbs
+// all refuse. See `store/pane-lock.ts`.
 export type SplitNode =
-  | { type: 'leaf'; paneId: PaneId; surfaces: SurfaceRef[]; activeSurfaceIndex: number; locked?: boolean }
+  | { type: 'leaf'; paneId: PaneId; surfaces: SurfaceRef[]; activeSurfaceIndex: number; locked?: boolean; sizeLocked?: boolean }
   | { type: 'branch'; direction: 'horizontal' | 'vertical'; ratio: number; children: [SplitNode, SplitNode] };
 
 /**

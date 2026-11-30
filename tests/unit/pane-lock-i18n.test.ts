@@ -20,7 +20,10 @@ import { uk } from '../../src/renderer/i18n/locales/uk';
 import { zh } from '../../src/renderer/i18n/locales/zh';
 import { zhTW } from '../../src/renderer/i18n/locales/zh-TW';
 
-const KEYS = ['surfaceTab.lockPane', 'surfaceTab.unlockPane', 'surfaceTab.lockedTooltip', 'palette.allPanesLocked'] as const;
+const KEYS = [
+  'surfaceTab.lockPane', 'surfaceTab.unlockPane', 'surfaceTab.lockedTooltip', 'palette.allPanesLocked',
+  'surfaceTab.lockSize', 'surfaceTab.unlockSize', 'surfaceTab.sizeLockedTooltip',
+] as const;
 
 const LOCALES: Record<string, Partial<Record<string, string>>> = {
   cs, de, es, fr, hi, it: itLocale, ja, ko, nl, pl, pt, ru, sv, tr, uk, zh, 'zh-TW': zhTW,

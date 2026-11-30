@@ -172,6 +172,9 @@ export const pl: Translation = {
   'surfaceTab.lockPane': 'Zablokuj panel',
   'surfaceTab.unlockPane': 'Odblokuj panel',
   'surfaceTab.lockedTooltip': 'Panel zablokowany: agenci i przeniesione karty nie mogą do niego trafić. Kliknij, aby odblokować.',
+  'surfaceTab.lockSize': 'Zablokuj rozmiar',
+  'surfaceTab.unlockSize': 'Odblokuj rozmiar',
+  'surfaceTab.sizeLockedTooltip': 'Rozmiar zablokowany: podziały, separatory i układy nie zmieniają tego panelu. Kliknij, aby odblokować.',
   // Nakładka samouczka
   'tutorial.skip': 'Pomiń',
   'tutorial.previous': 'Wstecz',

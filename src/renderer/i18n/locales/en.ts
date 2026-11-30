@@ -285,6 +285,9 @@ export const en = {
   'surfaceTab.lockPane': 'Lock pane',
   'surfaceTab.unlockPane': 'Unlock pane',
   'surfaceTab.lockedTooltip': 'Pane locked: agents and moved tabs can’t enter. Click to unlock.',
+  'surfaceTab.lockSize': 'Lock size',
+  'surfaceTab.unlockSize': 'Unlock size',
+  'surfaceTab.sizeLockedTooltip': 'Size locked: splits, dividers and layouts leave this pane as it is. Click to unlock.',
   // Tutorial overlay
   'tutorial.skip': 'Skip',
   'tutorial.previous': 'Previous',

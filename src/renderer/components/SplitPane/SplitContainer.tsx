@@ -2,6 +2,7 @@ import React, { useCallback } from 'react';
 import { SplitNode, PaneId, WorkspaceId } from '../../../shared/types';
 import PaneWrapper from './PaneWrapper';
 import SplitDivider from './SplitDivider';
+import { hasSizeLockedLeaf } from '../../store/split-utils';
 import type { SurfaceDragCommitOptions, SurfaceDragPayload, SurfaceDragPreviewTarget } from './drag-preview-types';
 import '../../styles/splitpane.css';
 
@@ -115,6 +116,7 @@ export default function SplitContainer({
         direction={direction}
         onRatioChange={handleDividerRatioChange}
         onDoubleClick={handleDividerDoubleClick}
+        locked={hasSizeLockedLeaf(node)}
       />
 
       <div className="split-child" style={{ flex: 1 - ratio }} key={getTreeKey(rightChild)}>

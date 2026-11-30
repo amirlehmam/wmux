@@ -107,15 +107,24 @@ wmux report-agent --unblocked
 
 ## Locked panes
 
-The user can lock a pane to keep its tabs as they are. `wmux list-panes` and
-`wmux tree` show `"locked": true` on it. `wmux agent spawn --pane <locked>` is
+The user can lock a pane two independent ways, and `wmux list-panes` and
+`wmux tree` show each one.
+
+**Locked against agents** (`"locked": true`, also `"agentsLocked": true` in
+`list-panes`) keeps its tabs as they are. `wmux agent spawn --pane <locked>` is
 refused (`Pane <id> is locked`), and without `--pane` an agent, `agent spawn-batch`
 and `wmux new-surface` all land in an unlocked pane, failing with `No unlocked
-panes in workspace <id>` when every pane is locked. `wmux layout grid` refuses a
-workspace that has a locked pane: use `wmux layout agents`, which leaves the
-anchor and its lock alone. `wmux markdown <file>`, like any other placement you
-don't aim at a pane, skips locked panes too. Don't try to work around a lock; ask
-the user.
+panes in workspace <id>` when every pane is locked. `wmux layout grid` keeps such
+a pane as a cell of its own rather than merging its tabs into the anchor.
+`wmux markdown <file>`, like any other placement you don't aim at a pane,
+skips locked panes too.
+
+**Size locked** (`"sizeLocked": true`) keeps the pane's size and place, but agents
+may still be spawned into it. `wmux split` splits the first pane that is not size
+locked, `wmux layout agents` refuses a size-locked anchor, and `wmux layout grid`
+refuses a workspace that has one (`Pane <id> has a locked size`).
+
+Don't try to work around a lock; ask the user.
 
 ## Subagents and background tasks
 

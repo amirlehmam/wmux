@@ -5,7 +5,7 @@ import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { ShortcutAction, ShortcutBinding } from '../../store/settings-slice';
 import { surfaceAgentState } from '../../store/agent-rollup';
-import { IconAdd, IconSplit, IconSplitDown, IconClose, IconCaret, IconSurface, IconDuplicate, IconLock } from './icons';
+import { IconAdd, IconSplit, IconSplitDown, IconClose, IconCaret, IconSurface, IconDuplicate, IconLock, IconSizeLock } from './icons';
 import type { SurfaceDragPayload, SurfaceDragPreviewTarget } from './drag-preview-types';
 import { parseSurfaceDragData } from './surface-drag-preview';
 import { getSurfaceLabel } from './surface-label';
@@ -47,6 +47,9 @@ interface SurfaceTabBarProps {
   isFocused?: boolean;
   locked?: boolean;
   onToggleLock?: () => void;
+  /** The size lock (#481), independent of `locked`. */
+  sizeLocked?: boolean;
+  onToggleSizeLock?: () => void;
 }
 
 function surfaceIcon(type: string, isAgent: boolean): React.ReactNode {
@@ -83,6 +86,8 @@ export default function SurfaceTabBar({
   isFocused,
   locked,
   onToggleLock,
+  sizeLocked,
+  onToggleSizeLock,
 }: SurfaceTabBarProps) {
   const t = useT();
   const [draggingSurfaceId, setDraggingSurfaceId] = useState<SurfaceId | null>(null);
@@ -510,6 +515,17 @@ export default function SurfaceTabBar({
             <IconLock />
           </button>
         )}
+        {sizeLocked && (
+          <button
+            className="surface-tab-bar__ctl surface-tab-bar__ctl--lock"
+            onClick={onToggleSizeLock}
+            tabIndex={-1}
+            aria-label={t('surfaceTab.unlockSize', 'Unlock size')}
+            title={t('surfaceTab.sizeLockedTooltip', 'Size locked: splits, dividers and layouts leave this pane as it is. Click to unlock.')}
+          >
+            <IconSizeLock />
+          </button>
+        )}
         {/* New (split-button): main click = default terminal, caret = type/shell/profile menu */}
         <div className="surface-tab-bar__group">
           <button
@@ -539,6 +555,7 @@ export default function SurfaceTabBar({
           <button
             className="surface-tab-bar__ctl surface-tab-bar__ctl--layout"
             onClick={onSplitRight}
+            disabled={sizeLocked === true}
             tabIndex={-1}
             aria-label={t('surfaceTab.splitRight', 'Split right')}
             title={t('surfaceTab.splitRightTooltip', 'Split right ({binding})').replace('{binding}', bindingFor('splitRight'))}
@@ -550,6 +567,7 @@ export default function SurfaceTabBar({
           <button
             className="surface-tab-bar__ctl surface-tab-bar__ctl--layout"
             onClick={onSplitDown}
+            disabled={sizeLocked === true}
             tabIndex={-1}
             aria-label={t('surfaceTab.splitDown', 'Split down')}
             title={`${t('surfaceTab.splitDown', 'Split down')} (${bindingFor('splitDown')})`}
@@ -656,14 +674,14 @@ export default function SurfaceTabBar({
           ) : (
             <>
               {onSplitRight && (
-                <button role="menuitem" onClick={() => pickSplit('right')}>
+                <button role="menuitem" disabled={sizeLocked === true} onClick={() => pickSplit('right')}>
                   <span className="surface-tab-menu__icon"><IconSplit size={15} /></span>
                   {t('surfaceTab.splitRight', 'Split right')}
                   <span className="surface-tab-menu__kbd">{bindingFor('splitRight')}</span>
                 </button>
               )}
               {onSplitDown && (
-                <button role="menuitem" onClick={() => pickSplit('down')}>
+                <button role="menuitem" disabled={sizeLocked === true} onClick={() => pickSplit('down')}>
                   <span className="surface-tab-menu__icon"><IconSplitDown size={15} /></span>
                   {t('surfaceTab.splitDown', 'Split down')}
                   <span className="surface-tab-menu__kbd">{bindingFor('splitDown')}</span>
@@ -728,6 +746,15 @@ export default function SurfaceTabBar({
               onClick={() => { onToggleLock(); setCtxMenu(null); }}
             >
               {locked ? t('surfaceTab.unlockPane', 'Unlock pane') : t('surfaceTab.lockPane', 'Lock pane')}
+            </div>
+          )}
+          {onToggleSizeLock && (
+            <div
+              className="ctx-menu__item"
+              role="menuitem"
+              onClick={() => { onToggleSizeLock(); setCtxMenu(null); }}
+            >
+              {sizeLocked ? t('surfaceTab.unlockSize', 'Unlock size') : t('surfaceTab.lockSize', 'Lock size')}
             </div>
           )}
           <div className="ctx-menu__separator" />

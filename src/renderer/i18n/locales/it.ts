@@ -161,6 +161,9 @@ export const it: Translation = {
   'surfaceTab.lockPane': 'Blocca riquadro',
   'surfaceTab.unlockPane': 'Sblocca riquadro',
   'surfaceTab.lockedTooltip': 'Riquadro bloccato: agenti e schede spostate non possono entrarvi. Clicca per sbloccare.',
+  'surfaceTab.lockSize': 'Blocca dimensione',
+  'surfaceTab.unlockSize': 'Sblocca dimensione',
+  'surfaceTab.sizeLockedTooltip': 'Dimensione bloccata: divisioni, separatori e layout lasciano questo riquadro com’è. Clicca per sbloccare.',
   // Tutorial iniziale
   'tutorial.skip': 'Salta',
   'tutorial.previous': 'Indietro',

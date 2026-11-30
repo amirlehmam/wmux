@@ -201,3 +201,35 @@ describe('surface drag preview decisions', () => {
     expect(parseSurfaceDragData(JSON.stringify({ sourcePaneId: 'pane-source' }))).toBeNull();
   });
 });
+
+// #481: an edge drop splits its target, which a size-locked pane refuses.
+describe('surface drag onto a size-locked pane', () => {
+  const sizeLockedTree = branch(
+    leaf('pane-source', [surface('surf-drag'), surface('surf-stay')]),
+    { ...leaf('pane-target', [surface('surf-target')]), sizeLocked: true },
+  );
+  const request = (target: 'right') => ({
+    workspaces: [workspace('ws-active', sizeLockedTree)],
+    activeWorkspaceId: 'ws-active' as WorkspaceId,
+    drag: {
+      workspaceId: 'ws-active' as WorkspaceId,
+      sourcePaneId: 'pane-source' as PaneId,
+      surfaceId: 'surf-drag' as SurfaceId,
+    },
+    pendingTarget: { targetPaneId: 'pane-target' as PaneId, target },
+  });
+
+  it('shows no edge preview', () => {
+    expect(buildSurfaceDragPreview(request('right'))).toBeNull();
+  });
+
+  it('cancels an edge drop', () => {
+    expect(getSurfaceDragDropDecision({
+      target: 'edge',
+      sourcePaneId: 'pane-source' as PaneId,
+      targetPaneId: 'pane-target' as PaneId,
+      sourceSurfaceCount: 2,
+      targetSizeLocked: true,
+    })).toEqual({ action: 'cancel' });
+  });
+});

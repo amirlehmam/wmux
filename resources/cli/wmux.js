@@ -2434,7 +2434,8 @@ exports.COMMAND_SPECS = {
     locales: { usage: 'wmux locales [list|reload|path]' },
     // Pane
     split: {
-        usage: 'wmux split [--down] [--type terminal|browser|markdown|prompts|git] [--color-scheme NAME]',
+        usage: 'wmux split [--down] [--type terminal|browser|markdown|prompts|git] [--color-scheme NAME]\n'
+            + '  Splits the first pane whose size is not locked; fails if every pane\'s size is locked.',
         value: ['--type', '--color-scheme'],
         bool: ['--down'],
     },
@@ -2455,7 +2456,8 @@ exports.COMMAND_SPECS = {
     layout: {
         usage: 'wmux layout grid --count <N> [--type T] [--anchor-surface <id>] [--anchor-pane <id>] [--workspace <id>]\n'
             + 'wmux layout agents --count <N> [--type T] [--coordinator-ratio R] [--anchor-surface <id>] [--anchor-pane <id>] [--workspace <id>]\n'
-            + '  layout grid fails on a workspace with a locked pane; use layout agents, which keeps the anchor\'s lock.',
+            + '  A pane locked against agents keeps its own cell in layout grid. A size-locked pane makes layout grid fail,\n'
+            + '  and layout agents fails when its anchor is size locked.',
         value: ['--count', '--type', '--coordinator-ratio', '--anchor-surface', '--anchor-pane', '--workspace'],
     },
     // Terminal interaction

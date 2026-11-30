@@ -213,6 +213,9 @@ export const zhTW: Translation = {
   'surfaceTab.lockPane': '鎖定窗格',
   'surfaceTab.unlockPane': '解鎖窗格',
   'surfaceTab.lockedTooltip': '窗格已鎖定：代理與移入的分頁無法進入。點擊即可解鎖。',
+  'surfaceTab.lockSize': '鎖定大小',
+  'surfaceTab.unlockSize': '解除鎖定大小',
+  'surfaceTab.sizeLockedTooltip': '大小已鎖定：分割、分隔線與版面配置都不會改變此窗格。點擊即可解除鎖定。',
   // 導覽覆蓋層
   'tutorial.skip': '略過',
   'tutorial.previous': '上一步',

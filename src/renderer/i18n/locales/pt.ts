@@ -198,6 +198,9 @@ export const pt: Translation = {
   'surfaceTab.lockPane': 'Bloquear painel',
   'surfaceTab.unlockPane': 'Desbloquear painel',
   'surfaceTab.lockedTooltip': 'Painel bloqueado: agentes e abas movidas não podem entrar. Clique para desbloquear.',
+  'surfaceTab.lockSize': 'Bloquear tamanho',
+  'surfaceTab.unlockSize': 'Desbloquear tamanho',
+  'surfaceTab.sizeLockedTooltip': 'Tamanho bloqueado: divisões, divisores e layouts mantêm este painel como está. Clique para desbloquear.',
   // Tutorial de boas-vindas
   'tutorial.skip': 'Pular',
   'tutorial.previous': 'Anterior',

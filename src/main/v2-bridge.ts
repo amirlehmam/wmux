@@ -240,6 +240,7 @@ const SPECS: Record<string, BridgeSpec> = {
   'pane.split': {
     js: (p) => `window.__wmux_splitPane?.(${S(p || {})})`,
     requireResult: 'No active workspace or panes',
+    errorFromResult: true,
     callerScoped: true,
   },
   'pane.close': {
@@ -261,6 +262,7 @@ const SPECS: Record<string, BridgeSpec> = {
   'layout.agents': {
     js: (p) => `window.__wmux_layoutAgents?.(${S(p)})`,
     requireResult: 'No active workspace or invalid anchor',
+    errorFromResult: true,
     callerScoped: true,
     validate: validateLayoutAgentsParams,
   },

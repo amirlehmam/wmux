@@ -1145,7 +1145,8 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         startupCommands: ['npm i -g agent-browser', 'agent-browser install'],
       }) ?? null
     `);
-    return { started: created !== null };
+    // `{ error }` when every pane has a locked size (#481): nothing was started.
+    return { started: Boolean(created?.surfaceId) };
   });
 
   ipcMain.handle(IPC_CHANNELS.AGENT_LIST, async (_event, workspaceId?: string) => {

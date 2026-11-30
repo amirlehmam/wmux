@@ -13,6 +13,7 @@
  */
 import type { PaneId, SplitNode, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../../shared/types';
 import { findLeaf, getAllPaneIds, patchLeafPrimarySurface, splitNode } from '../../store/split-utils';
+import { resizablePaneIds } from '../../store/pane-lock';
 
 export interface OpenGitOps {
   workspaces: WorkspaceInfo[];
@@ -93,7 +94,8 @@ export function toggleGitView(
     for (const { paneId: p, surfaceId } of open) ops.closeSurface(workspaceId, p, surfaceId);
     return 'closed';
   }
-  const panes = getAllPaneIds(workspace.splitTree);
+  // Splitting halves the target, so a size-locked pane (#481) never is one.
+  const panes = resizablePaneIds(workspace.splitTree);
   const target = paneId && panes.includes(paneId) ? paneId : panes[0];
   if (!target) return null;
   const root = gitRootFor(workspace, target);

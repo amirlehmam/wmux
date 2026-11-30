@@ -172,6 +172,9 @@ export const ja: Translation = {
   'surfaceTab.lockPane': 'ペインをロック',
   'surfaceTab.unlockPane': 'ペインのロックを解除',
   'surfaceTab.lockedTooltip': 'ペインはロック中: エージェントや移動したタブは入れません。クリックで解除。',
+  'surfaceTab.lockSize': 'サイズをロック',
+  'surfaceTab.unlockSize': 'サイズのロックを解除',
+  'surfaceTab.sizeLockedTooltip': 'サイズはロック中: 分割、区切り線、レイアウトはこのペインを変更しません。クリックでロック解除。',
   // チュートリアルオーバーレイ
   'tutorial.skip': 'スキップ',
   'tutorial.previous': '前へ',
