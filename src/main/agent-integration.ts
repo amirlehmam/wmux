@@ -182,6 +182,22 @@ export function writeConsent(consent: IntegrationConsent): void {
   saveSetting(SETTINGS_KEY, consent);
 }
 
+/**
+ * Install or take back the Hermes plugin, in the order asked (#480 review).
+ * Both run Hermes's CLI once or more per profile and are not awaited, so a
+ * Status hooks toggle switched off while the startup install was still going
+ * through profiles used to let the install finish after the removal, leaving
+ * plugin files and the passthrough entry behind with consent off. One chain
+ * makes the last request always the last to run.
+ */
+let hermesChain: Promise<void> = Promise.resolve();
+export function syncHermesPlugin(enabled: boolean): Promise<void> {
+  hermesChain = hermesChain
+    .then(() => (enabled ? ensureHermesPlugin() : removeHermesPlugin()))
+    .catch((err) => console.warn('[wmux] Hermes plugin sync failed:', err));
+  return hermesChain;
+}
+
 /** Apply one feature, or take it back. Split out so `applyConsent` reads as a table. */
 function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
   switch (feature) {
@@ -206,8 +222,9 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       // The agy plugin likewise: it reports which conversation a pane holds,
       // the same job Claude's SessionStart hook does from this toggle.
       // Hermes's plugin may run `hermes plugins enable wmux`, so it is not awaited.
-      if (enabled) { ensureClaudeHooks(); ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); void ensureHermesPlugin(); }
-      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); void removeHermesPlugin(); }
+      if (enabled) { ensureClaudeHooks(); ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); }
+      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); }
+      syncHermesPlugin(enabled);
       // Claude Code inside WSL distros (#428): the same hooks in each RUNNING
       // distro's ~/.claude/settings.json, in both directions. Asynchronous, and
       // it never wakes a stopped distro, so a stopped one is reconciled when it
@@ -278,7 +295,7 @@ export async function promptForConsent(parent?: Electron.BrowserWindow): Promise
       defaultId: 0,
       cancelId: 1,
       title: 'wmux — agent integration',
-      message: 'Let wmux set up Claude Code, Qwen Code, OpenCode, Kiro, omp, pi and Grok?',
+      message: 'Let wmux set up Claude Code, Qwen Code, OpenCode, Kiro, omp, pi, Grok and Hermes?',
       detail: INTEGRATION_CONSENT_DETAIL,
       noLink: true,
     };
