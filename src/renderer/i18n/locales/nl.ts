@@ -161,6 +161,9 @@ export const nl: Translation = {
   'surfaceTab.lockPane': 'Paneel vergrendelen',
   'surfaceTab.unlockPane': 'Paneel ontgrendelen',
   'surfaceTab.lockedTooltip': 'Paneel vergrendeld: agents en verplaatste tabbladen kunnen er niet in. Klik om te ontgrendelen.',
+  'surfaceTab.lockSize': 'Grootte vergrendelen',
+  'surfaceTab.unlockSize': 'Grootte ontgrendelen',
+  'surfaceTab.sizeLockedTooltip': 'Grootte vergrendeld: splitsen, scheidingslijnen en indelingen laten dit paneel zoals het is. Klik om te ontgrendelen.',
   // Introductierondleiding
   'tutorial.skip': 'Overslaan',
   'tutorial.previous': 'Vorige',

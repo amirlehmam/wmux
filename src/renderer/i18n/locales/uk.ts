@@ -172,6 +172,9 @@ export const uk: Translation = {
   'surfaceTab.lockPane': 'Заблокувати панель',
   'surfaceTab.unlockPane': 'Розблокувати панель',
   'surfaceTab.lockedTooltip': 'Панель заблоковано: агенти й перенесені вкладки сюди не потраплять. Натисніть, щоб розблокувати.',
+  'surfaceTab.lockSize': 'Зафіксувати розмір',
+  'surfaceTab.unlockSize': 'Розблокувати розмір',
+  'surfaceTab.sizeLockedTooltip': 'Розмір зафіксовано: поділ, роздільники й розкладки не змінюють цю панель. Натисніть, щоб розблокувати.',
   // Оверлей навчання
   'tutorial.skip': 'Пропустити',
   'tutorial.previous': 'Назад',

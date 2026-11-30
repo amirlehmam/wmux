@@ -1,5 +1,5 @@
 import type { PaneId, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../../shared/types';
-import { isPaneLocked } from '../../store/pane-lock';
+import { isPaneLocked, isPaneSizeLocked } from '../../store/pane-lock';
 import { previewMoveSurface, previewSplitAndMoveSurface } from '../../store/split-preview-utils';
 import type {
   SurfaceDragCommitOptions,
@@ -42,6 +42,10 @@ export function buildSurfaceDragPreview({
   if (pendingTarget.target === 'center' && isPaneLocked(workspace.splitTree, pendingTarget.targetPaneId)) {
     return null;
   }
+  // An edge zone splits the target, which a size-locked pane refuses (#481).
+  if (pendingTarget.target !== 'center' && isPaneSizeLocked(workspace.splitTree, pendingTarget.targetPaneId)) {
+    return null;
+  }
 
   const result = pendingTarget.target === 'center'
     ? previewMoveSurface(workspace.splitTree, drag.sourcePaneId, drag.surfaceId, pendingTarget.targetPaneId)
@@ -71,15 +75,18 @@ export function getSurfaceDragDropDecision({
   targetPaneId,
   sourceSurfaceCount,
   targetLocked = false,
+  targetSizeLocked = false,
 }: {
   target: 'edge' | 'center';
   sourcePaneId: PaneId;
   targetPaneId: PaneId;
   sourceSurfaceCount: number;
   targetLocked?: boolean;
+  /** An edge drop splits the target, which a size-locked pane refuses (#481). */
+  targetSizeLocked?: boolean;
 }): SurfaceDragDropDecision {
   if (target === 'edge') {
-    if (sourcePaneId === targetPaneId && sourceSurfaceCount === 1) {
+    if (targetSizeLocked || (sourcePaneId === targetPaneId && sourceSurfaceCount === 1)) {
       return { action: 'cancel' };
     }
 

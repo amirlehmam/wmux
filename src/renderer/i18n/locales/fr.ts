@@ -224,6 +224,9 @@ export const fr: Translation = {
   'surfaceTab.lockPane': 'Verrouiller le panneau',
   'surfaceTab.unlockPane': 'Déverrouiller le panneau',
   'surfaceTab.lockedTooltip': 'Panneau verrouillé : les agents et les onglets déplacés ne peuvent pas y entrer. Cliquez pour déverrouiller.',
+  'surfaceTab.lockSize': 'Verrouiller la taille',
+  'surfaceTab.unlockSize': 'Déverrouiller la taille',
+  'surfaceTab.sizeLockedTooltip': 'Taille verrouillée : les divisions, séparateurs et dispositions laissent ce panneau tel quel. Cliquez pour déverrouiller.',
   // Tutoriel d'accueil
   'tutorial.skip': 'Passer',
   'tutorial.previous': 'Précédent',

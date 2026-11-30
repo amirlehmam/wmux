@@ -2,8 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { useStore } from '../../src/renderer/store';
 import {
   isPaneLocked,
+  isPaneSizeLocked,
+  resizablePaneIds,
   setLeafLocked,
-  treeHasLockedPane,
+  setLeafSizeLocked,
+  sizeLockedPaneIds,
   unlockedPaneIds,
 } from '../../src/renderer/store/pane-lock';
 import {
@@ -15,9 +18,11 @@ import {
   freezeSurfaceCwds,
   getAllPaneIds,
   instantiateLayout,
+  hasSizeLockedLeaf,
   removeLeaf,
   replaceSoleTerminalSurface,
   splitNode,
+  updateRatio,
 } from '../../src/renderer/store/split-utils';
 import type { PaneId, SplitNode, SurfaceId, WorkspaceId } from '../../src/shared/types';
 
@@ -57,13 +62,7 @@ describe('pane-lock helpers', () => {
   it('a leaf with locked: false is not locked', () => {
     const leaf = { ...createLeaf(A), locked: false };
     expect(isPaneLocked(leaf, A)).toBe(false);
-    expect(treeHasLockedPane(leaf)).toBe(false);
-  });
-
-  it('treeHasLockedPane sees a lock anywhere in the tree', () => {
-    const tree = threePanes();
-    expect(treeHasLockedPane(tree)).toBe(false);
-    expect(treeHasLockedPane(setLeafLocked(tree, C, true))).toBe(true);
+    expect(unlockedPaneIds(leaf)).toEqual([A]);
   });
 
   it('unlockedPaneIds lists unlocked panes in reading order', () => {
@@ -246,5 +245,82 @@ describe('instantiateLayout', () => {
 
   it('writes no locked key for unlocked panes', () => {
     expect(JSON.stringify(instantiateLayout(threePanes()))).not.toContain('locked');
+  });
+});
+
+// #481: the size lock is a second, independent flag.
+describe('the size lock', () => {
+  it('is independent of the agents lock in both directions', () => {
+    const sized = setLeafSizeLocked(threePanes(), B, true);
+    expect(isPaneSizeLocked(sized, B)).toBe(true);
+    expect(isPaneLocked(sized, B)).toBe(false);
+    expect(unlockedPaneIds(sized)).toEqual([A, B, C]);
+
+    const both = setLeafLocked(sized, B, true);
+    const agentsOnly = setLeafSizeLocked(both, B, false);
+    expect(isPaneLocked(agentsOnly, B)).toBe(true);
+    expect(isPaneSizeLocked(agentsOnly, B)).toBe(false);
+    expect('sizeLocked' in leafOf(agentsOnly, B)).toBe(false);
+  });
+
+  it('lists size-locked and resizable panes in reading order', () => {
+    const tree = setLeafSizeLocked(setLeafLocked(threePanes(), A, true), C, true);
+    expect(sizeLockedPaneIds(tree)).toEqual([C]);
+    expect(resizablePaneIds(tree)).toEqual([A, B]);
+  });
+
+  it('splitNode refuses to split a size-locked pane and still splits its sibling', () => {
+    const tree = setLeafSizeLocked(threePanes(), B, true);
+    expect(splitNode(tree, B, 'pane-d' as PaneId, 'terminal', 'vertical')).toBe(tree);
+    const split = splitNode(tree, C, 'pane-d' as PaneId, 'terminal', 'vertical');
+    expect(getAllPaneIds(split)).toEqual([A, B, C, 'pane-d']);
+    expect(isPaneSizeLocked(split, B)).toBe(true);
+  });
+
+  it('splitNode still splits a pane locked only against agents', () => {
+    const tree = setLeafLocked(createLeaf(A), A, true);
+    expect(getAllPaneIds(splitNode(tree, A, B, 'terminal', 'horizontal'))).toEqual([A, B]);
+  });
+
+  it('updateRatio leaves every divider over a size-locked pane where it is', () => {
+    const tree = setLeafSizeLocked(threePanes(), B, true);
+    expect(hasSizeLockedLeaf(tree)).toBe(true);
+    // The root divider (A | B/C) and the B/C divider both resize B.
+    expect(updateRatio(tree, A, B, 0.7)).toBe(tree);
+    expect(updateRatio(tree, B, C, 0.7)).toBe(tree);
+  });
+
+  it('updateRatio still moves a divider that does not resize the size-locked pane', () => {
+    const tree = setLeafSizeLocked(threePanes(), A, true);
+    const moved = updateRatio(tree, B, C, 0.7);
+    type Branch = Extract<SplitNode, { type: 'branch' }>;
+    expect(moved).not.toBe(tree);
+    expect((moved as Branch).ratio).toBe(0.5);
+    expect(((moved as Branch).children[1] as Branch).ratio).toBe(0.7);
+  });
+
+  it('survives a JSON round trip and a saved layout', () => {
+    const tree = setLeafSizeLocked(threePanes(), B, true);
+    const saved = JSON.parse(JSON.stringify(dropCodeContent(dropEphemeralSurfaces(freezeSurfaceCwds(tree)))));
+    expect(isPaneSizeLocked(saved, B)).toBe(true);
+    const instance = instantiateLayout(saved);
+    expect(getAllPaneIds(instance).map((id) => isPaneSizeLocked(instance, id))).toEqual([false, true, false]);
+  });
+
+  it('setPaneSizeLocked toggles it in the store without touching the agents lock', () => {
+    for (const w of [...useStore.getState().workspaces]) useStore.getState().closeWorkspace(w.id);
+    const workspaceId = useStore.getState().createWorkspace({ title: 'ws', splitTree: createLeaf() });
+    const tree = () => useStore.getState().workspaces.find((w) => w.id === workspaceId)!.splitTree;
+    const paneId = (tree() as Leaf).paneId;
+
+    useStore.getState().setPaneLocked(workspaceId, paneId, true);
+    useStore.getState().setPaneSizeLocked(workspaceId, paneId, true);
+    expect(isPaneSizeLocked(tree(), paneId)).toBe(true);
+    expect(isPaneLocked(tree(), paneId)).toBe(true);
+
+    useStore.getState().setPaneSizeLocked(workspaceId, paneId, false);
+    expect(isPaneSizeLocked(tree(), paneId)).toBe(false);
+    expect(isPaneLocked(tree(), paneId)).toBe(true);
+    expect(JSON.stringify(tree())).not.toContain('sizeLocked');
   });
 });

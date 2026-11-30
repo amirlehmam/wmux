@@ -172,6 +172,9 @@ export const ru: Translation = {
   'surfaceTab.lockPane': 'Заблокировать панель',
   'surfaceTab.unlockPane': 'Разблокировать панель',
   'surfaceTab.lockedTooltip': 'Панель заблокирована: агенты и перенесённые вкладки сюда не попадут. Нажмите, чтобы разблокировать.',
+  'surfaceTab.lockSize': 'Закрепить размер',
+  'surfaceTab.unlockSize': 'Открепить размер',
+  'surfaceTab.sizeLockedTooltip': 'Размер закреплён: разделение, разделители и раскладки не меняют эту панель. Нажмите, чтобы открепить.',
   // Оверлей обучения
   'tutorial.skip': 'Пропустить',
   'tutorial.previous': 'Назад',

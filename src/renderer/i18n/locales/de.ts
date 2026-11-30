@@ -161,6 +161,9 @@ export const de: Translation = {
   'surfaceTab.lockPane': 'Bereich sperren',
   'surfaceTab.unlockPane': 'Bereich entsperren',
   'surfaceTab.lockedTooltip': 'Bereich gesperrt: Agenten und verschobene Tabs kommen nicht hinein. Zum Entsperren klicken.',
+  'surfaceTab.lockSize': 'Größe sperren',
+  'surfaceTab.unlockSize': 'Größe entsperren',
+  'surfaceTab.sizeLockedTooltip': 'Größe gesperrt: Teilen, Trennlinien und Layouts lassen diesen Bereich unverändert. Zum Entsperren klicken.',
   // Einführungstutorial
   'tutorial.skip': 'Überspringen',
   'tutorial.previous': 'Zurück',

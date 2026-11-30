@@ -161,6 +161,9 @@ export const sv: Translation = {
   'surfaceTab.lockPane': 'Lås ruta',
   'surfaceTab.unlockPane': 'Lås upp ruta',
   'surfaceTab.lockedTooltip': 'Rutan är låst: agenter och flyttade flikar kan inte komma in. Klicka för att låsa upp.',
+  'surfaceTab.lockSize': 'Lås storlek',
+  'surfaceTab.unlockSize': 'Lås upp storlek',
+  'surfaceTab.sizeLockedTooltip': 'Storleken är låst: delningar, avdelare och layouter lämnar rutan som den är. Klicka för att låsa upp.',
   // Introduktionsgenomgång
   'tutorial.skip': 'Hoppa över',
   'tutorial.previous': 'Föregående',

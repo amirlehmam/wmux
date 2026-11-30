@@ -5,9 +5,11 @@ interface SplitDividerProps {
   direction: 'horizontal' | 'vertical';
   onRatioChange: (delta: number) => void;
   onDoubleClick?: () => void;
+  /** A size-locked pane sits under this divider (#481): it does not move. */
+  locked?: boolean;
 }
 
-export default function SplitDivider({ direction, onRatioChange, onDoubleClick }: SplitDividerProps) {
+export default function SplitDivider({ direction, onRatioChange, onDoubleClick, locked = false }: SplitDividerProps) {
   const startPosRef = useRef(0);
   const dividerRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -15,6 +17,7 @@ export default function SplitDivider({ direction, onRatioChange, onDoubleClick }
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
       e.preventDefault();
+      if (locked) return;
       // Capture the pointer so move/up events keep flowing to THIS element even
       // when the cursor passes over a terminal canvas or an out-of-process
       // <webview>. Previously we listened for mouseup on window; dragging over a
@@ -27,7 +30,7 @@ export default function SplitDivider({ direction, onRatioChange, onDoubleClick }
       startPosRef.current = direction === 'horizontal' ? e.clientX : e.clientY;
       setDragging(true);
     },
-    [direction],
+    [direction, locked],
   );
 
   const onPointerMove = useCallback(
@@ -64,13 +67,13 @@ export default function SplitDivider({ direction, onRatioChange, onDoubleClick }
   return (
     <div
       ref={dividerRef}
-      className={`split-divider split-divider--${direction}${dragging ? ' split-divider--dragging' : ''}`}
+      className={`split-divider split-divider--${direction}${dragging ? ' split-divider--dragging' : ''}${locked ? ' split-divider--locked' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={() => setDragging(false)}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={locked ? undefined : onDoubleClick}
     >
       <div className="split-divider__line" />
       {/* While dragging, a full-window overlay sits above every pane (and above

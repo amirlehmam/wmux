@@ -31,6 +31,9 @@
 /* Full-window overlay shown only while dragging. Sits above panes and the
    out-of-process <webview> so pointer events can't be swallowed mid-drag
    (issue #59). Maximal z-index + fixed positioning escape any pane clipping. */
+.split-divider--locked { cursor: not-allowed; }
+.surface-tab-bar__ctl:disabled { opacity: 0.35; cursor: not-allowed; }
+.split-divider--locked:hover .split-divider__line { background: transparent; }
 .split-divider__drag-overlay { position: fixed; inset: 0; z-index: 2147483647; background: transparent; }
 .split-divider__drag-overlay--horizontal { cursor: col-resize; }
 .split-divider__drag-overlay--vertical { cursor: row-resize; }

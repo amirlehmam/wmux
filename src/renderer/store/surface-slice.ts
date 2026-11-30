@@ -2,7 +2,7 @@ import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import { WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
 import { findLeaf, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
-import { setLeafLocked } from './pane-lock';
+import { setLeafLocked, setLeafSizeLocked } from './pane-lock';
 import { killSurfacePty } from './pty-teardown';
 import { forceResumeOnSpawn } from '../hooks/claude-resume-command';
 import { WorkspaceSlice } from './workspace-slice';
@@ -180,6 +180,8 @@ export interface SurfaceSlice {
 
   /** Lock or unlock a pane: agent spawns and tabs moved in from other panes are refused while locked. */
   setPaneLocked: (workspaceId: WorkspaceId, paneId: PaneId, locked: boolean) => void;
+  /** The size lock (#481), independent of `setPaneLocked`. */
+  setPaneSizeLocked: (workspaceId: WorkspaceId, paneId: PaneId, sizeLocked: boolean) => void;
 
   /** Reorder a surface within the same pane (drag to new tab position) */
   reorderSurface: (workspaceId: WorkspaceId, paneId: PaneId, surfaceId: SurfaceId, newIndex: number) => void;
@@ -721,6 +723,16 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
     updateSplitTree(workspaceId, tree);
   },
 
+  setPaneSizeLocked(workspaceId, paneId, sizeLocked) {
+    const { workspaces, updateSplitTree } = get();
+    const ws = workspaces.find((w) => w.id === workspaceId);
+    if (!ws) return;
+
+    const tree = setLeafSizeLocked(ws.splitTree, paneId, sizeLocked);
+    if (tree === ws.splitTree) return;
+    updateSplitTree(workspaceId, tree);
+  },
+
   selectSurface(workspaceId, paneId, index) {
     const { workspaces, updateSplitTree } = get();
     const ws = workspaces.find((w) => w.id === workspaceId);
@@ -895,6 +907,9 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
 
     const newPaneId = `pane-${uuid()}` as PaneId;
     let tree = splitNode(ws.splitTree, targetPaneId, newPaneId, 'terminal', splitDirection);
+    // Same tree: the target is gone or has a locked size (#481). Going on would
+    // take the tab out of its source with no new pane to put it in.
+    if (tree === ws.splitTree) return;
 
     // splitNode puts new leaf as SECOND child. For left/up, swap children.
     if (direction === 'left' || direction === 'up') {

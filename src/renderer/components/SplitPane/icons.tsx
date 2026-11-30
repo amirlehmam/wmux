@@ -67,6 +67,19 @@ export function IconLock({ className, size = 14 }: IconProps) {
   );
 }
 
+/** Size-locked pane (#481) — a frame held by four corner brackets. */
+export function IconSizeLock({ className, size = 14 }: IconProps) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" strokeWidth={2} aria-hidden="true" focusable="false" {...base}>
+      <path d="M4 9V4h5" />
+      <path d="M15 4h5v5" />
+      <path d="M20 15v5h-5" />
+      <path d="M9 20H4v-5" />
+      <rect x="9" y="9" width="6" height="6" rx="1" />
+    </svg>
+  );
+}
+
 /** Dropdown caret — chevron down. */
 export function IconCaret({ className, size = 9 }: IconProps) {
   return (

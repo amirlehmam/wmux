@@ -172,6 +172,9 @@ export const tr: Translation = {
   'surfaceTab.lockPane': 'Paneli kilitle',
   'surfaceTab.unlockPane': 'Panelin kilidini aç',
   'surfaceTab.lockedTooltip': 'Panel kilitli: ajanlar ve taşınan sekmeler giremez. Kilidi açmak için tıklayın.',
+  'surfaceTab.lockSize': 'Boyutu kilitle',
+  'surfaceTab.unlockSize': 'Boyut kilidini aç',
+  'surfaceTab.sizeLockedTooltip': 'Boyut kilitli: bölmeler, ayırıcılar ve düzenler bu paneli olduğu gibi bırakır. Kilidi açmak için tıklayın.',
   // Eğitim katmanı
   'tutorial.skip': 'Atla',
   'tutorial.previous': 'Önceki',

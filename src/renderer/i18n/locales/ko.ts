@@ -177,6 +177,9 @@ export const ko: Translation = {
   'surfaceTab.lockPane': '창 잠금',
   'surfaceTab.unlockPane': '창 잠금 해제',
   'surfaceTab.lockedTooltip': '창이 잠겨 있습니다: 에이전트와 이동한 탭이 들어올 수 없습니다. 클릭하면 잠금이 해제됩니다.',
+  'surfaceTab.lockSize': '크기 잠금',
+  'surfaceTab.unlockSize': '크기 잠금 해제',
+  'surfaceTab.sizeLockedTooltip': '크기가 잠겨 있습니다: 분할, 구분선, 레이아웃이 이 창을 바꾸지 않습니다. 클릭하면 잠금이 해제됩니다.',
   // 튜토리얼 오버레이
   'tutorial.skip': '건너뛰기',
   'tutorial.previous': '이전',

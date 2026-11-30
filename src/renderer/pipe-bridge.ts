@@ -5,7 +5,7 @@
 import { useStore } from './store';
 import { splitNode, getAllPaneIds, findLeaf, buildGridLayout, buildAgentLayout, leafFraction, buildWorkspaceTree } from './store/split-utils';
 import { resolveAnchorPane, resolveLayoutSize } from './store/agent-layout-target';
-import { treeHasLockedPane, unlockedPaneIds } from './store/pane-lock';
+import { isPaneLocked, isPaneSizeLocked, resizablePaneIds, sizeLockedError, sizeLockedPaneIds, unlockedPaneIds } from './store/pane-lock';
 import { surfaceTerminalRegistry, showPaneNotice } from './hooks/useTerminal';
 import { rollupAgents } from './store/agent-rollup';
 import { toRemoteRosterSource } from './utils/remote-roster';
@@ -308,8 +308,10 @@ export function initPipeBridge(): void {
     if (!ws) return null;
 
     const paneIds = getAllPaneIds(ws.splitTree);
-    const targetPaneId = paneIds[0];
-    if (!targetPaneId) return null;
+    if (paneIds.length === 0) return null;
+    // The first pane whose size may change: splitting halves the pane (#481).
+    const targetPaneId = resizablePaneIds(ws.splitTree)[0];
+    if (!targetPaneId) return { error: `Every pane in workspace ${wsId} has a locked size` };
 
     const newPaneId = `pane-${uuid()}` as PaneId;
     const surfaceType = (params?.type || 'terminal') as SurfaceType;
@@ -383,12 +385,18 @@ export function initPipeBridge(): void {
     if (!anchorPaneId) anchorPaneId = paneIds[0];
     if (!anchorPaneId) return null;
 
-    if (treeHasLockedPane(ws.splitTree)) {
-      return { error: 'Workspace has locked panes; unlock them or use layout agents' };
+    // The grid replaces the whole tree, so it cannot keep any pane's size (#481).
+    const sizeLocked = sizeLockedPaneIds(ws.splitTree)[0];
+    if (sizeLocked) return { error: `${sizeLockedError(sizeLocked)}, or use layout agents` };
+    // A pane locked against agents keeps its own cell (see buildGridLayout), but
+    // an anchor locked that way cannot take the other panes' tabs in.
+    if (isPaneLocked(ws.splitTree, anchorPaneId)
+      && unlockedPaneIds(ws.splitTree).some((pid) => pid !== anchorPaneId)) {
+      return { error: `Pane ${anchorPaneId} is locked; the grid would move other panes' tabs into it` };
     }
 
     const surfaceType = (params.type || 'terminal') as SurfaceType;
-    const { tree: newTree, newPaneIds } = buildGridLayout(ws.splitTree, anchorPaneId, count, surfaceType);
+    const { tree: newTree, newPaneIds, cols, rows } = buildGridLayout(ws.splitTree, anchorPaneId, count, surfaceType);
     store.updateSplitTree(wsId, newTree);
 
     // Resolve surface IDs for the newly-created panes so callers can target them directly.
@@ -400,7 +408,7 @@ export function initPipeBridge(): void {
       };
     });
 
-    return { newPaneIds, newPanes, anchorPaneId, cols: Math.ceil(Math.sqrt(count)), rows: Math.ceil(count / Math.ceil(Math.sqrt(count))) };
+    return { newPaneIds, newPanes, anchorPaneId, cols, rows };
   };
 
   w.__wmux_layoutAgents = (params: { count: number; type?: string; coordinatorRatio?: number; anchorSurfaceId?: string; anchorPaneId?: string; workspaceId?: string }) => {
@@ -411,6 +419,8 @@ export function initPipeBridge(): void {
     for (const ws of candidates) {
       const anchorPaneId = resolveAnchorPane(ws.splitTree, params);
       if (!anchorPaneId) continue;
+      // The agents go in the anchor's own rectangle, which shrinks it (#481).
+      if (isPaneSizeLocked(ws.splitTree, anchorPaneId)) return { error: sizeLockedError(anchorPaneId) };
 
       const rectOf = (selector: string) => {
         const r = document.querySelector(selector)?.getBoundingClientRect();
@@ -451,7 +461,9 @@ export function initPipeBridge(): void {
         surfaces: leaf?.surfaces?.map(s => ({ id: s.id, type: s.type })) || [],
         tabCount: leaf?.surfaces?.length || 0,
         activeSurfaceIndex: leaf?.activeSurfaceIndex ?? 0,
-        ...(leaf?.locked === true ? { locked: true } : {}),
+        // `locked` is kept for scripts written before #481; it is `agentsLocked`.
+        ...(leaf?.locked === true ? { locked: true, agentsLocked: true } : {}),
+        ...(leaf?.sizeLocked === true ? { sizeLocked: true } : {}),
       };
     });
   };

@@ -162,6 +162,9 @@ export const es: Translation = {
   'surfaceTab.lockPane': 'Bloquear panel',
   'surfaceTab.unlockPane': 'Desbloquear panel',
   'surfaceTab.lockedTooltip': 'Panel bloqueado: no admite agentes ni pestañas movidas. Haz clic para desbloquear.',
+  'surfaceTab.lockSize': 'Bloquear tamaño',
+  'surfaceTab.unlockSize': 'Desbloquear tamaño',
+  'surfaceTab.sizeLockedTooltip': 'Tamaño bloqueado: las divisiones, los separadores y los diseños dejan este panel como está. Haz clic para desbloquear.',
   // Tutorial de bienvenida
   'tutorial.skip': 'Saltar',
   'tutorial.previous': 'Anterior',

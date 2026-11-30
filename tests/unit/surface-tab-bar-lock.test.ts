@@ -163,3 +163,61 @@ describe('SurfaceTabBar pane lock', () => {
     expect(lock.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+// #481: the size lock has its own indicator, menu item and toggle.
+describe('SurfaceTabBar size lock', () => {
+  function renderSized(sizeLocked: boolean, onToggleSizeLock = vi.fn()) {
+    act(() => {
+      root!.render(
+        React.createElement(SurfaceTabBar, {
+          paneId: 'pane-1' as PaneId,
+          surfaces,
+          activeSurfaceIndex: 0,
+          onSelect: () => {},
+          onClose: () => {},
+          onNew: () => {},
+          onNewTyped: () => {},
+          onClosePane: () => {},
+          onSplitRight: () => {},
+          onSplitDown: () => {},
+          locked: false,
+          onToggleLock: () => {},
+          sizeLocked,
+          onToggleSizeLock,
+        }),
+      );
+    });
+    return onToggleSizeLock;
+  }
+  const sizeLock = () => container.querySelector('[aria-label="Unlock size"]') as HTMLButtonElement | null;
+
+  it('shows its own indicator, independent of the agents padlock', () => {
+    renderSized(true);
+    expect(sizeLock()).not.toBeNull();
+    expect(sizeLock()!.title).toMatch(/^Size locked/);
+    expect(padlock()).toBeNull();
+  });
+
+  it('shows no indicator and offers "Lock size" when the size is free', () => {
+    renderSized(false);
+    expect(sizeLock()).toBeNull();
+    const labels = menuLabels(openTabMenu());
+    expect(labels).toContain('Lock size');
+    expect(labels).toContain('Lock pane');
+  });
+
+  it('toggles from the indicator and from the menu', () => {
+    const toggle = renderSized(true);
+    act(() => sizeLock()!.click());
+    const item = Array.from(openTabMenu().querySelectorAll('[role="menuitem"]'))
+      .find((el) => el.textContent === 'Unlock size') as HTMLElement;
+    act(() => item.click());
+    expect(toggle).toHaveBeenCalledTimes(2);
+  });
+
+  it('disables the split buttons, which would halve the pane', () => {
+    renderSized(true);
+    expect((container.querySelector('[aria-label="Split right"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((container.querySelector('[aria-label="Split down"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
