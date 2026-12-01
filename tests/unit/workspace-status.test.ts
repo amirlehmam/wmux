@@ -6,6 +6,7 @@ import { fr } from '../../src/renderer/i18n/locales/fr';
 
 import { mergedAgentSignals, resolveStatusText, stateDotClassFor, statusClassFor, StatusTextInputs } from '../../src/renderer/components/Sidebar/workspace-status';
 import { agentsForWorkspace } from '../../src/renderer/store/agent-view';
+import { rollupAgents } from '../../src/renderer/store/agent-rollup';
 import type { SplitNode } from '../../src/shared/types';
 
 /** The component passes the real translator; the fallback text is what we assert on. */
@@ -82,6 +83,41 @@ describe('resolveStatusText — active subagents exclude completed history', () 
       }), t)).toBe(expected);
     }
     expect(agentsForWorkspace(tree, activity, new Map(), now).total).toBe(5);
+  });
+});
+
+// Issue #483: one pane, one subagent, read through the same rollup and agent
+// view the row uses. "Needs you" wins over a running subagent, and a finished
+// one leaves the agent's own state.
+describe('resolveStatusText — the pane\'s own state against its subagents (#483)', () => {
+  const now = 2_000_000;
+  const tree = {
+    type: 'leaf', paneId: 'pane-483',
+    surfaces: [{ id: 'surf-483', type: 'terminal' }], activeSurfaceIndex: 0,
+  } as SplitNode;
+  const ws = { id: 'ws-483', title: 'w', splitTree: tree } as never;
+
+  function rowText(state: 'blocked' | 'idle' | 'working', subagentDone: boolean): string {
+    const activity = { 'surf-483': { agents: [{ id: 'a1', name: 'general-purpose', toolUses: 1, tokens: '', done: subagentDone, touchedAt: now }], lastUpdate: now } };
+    const view = agentsForWorkspace(tree, activity, new Map(), now);
+    const rollup = rollupAgents([ws], { 'surf-483': { state, updatedAt: now } }, now);
+    const agentCounts = rollup.byWorkspace['ws-483'];
+    return resolveStatusText(inputs({
+      agentCounts,
+      runningAgentCount: view.running,
+      sessionCount: 1,
+      workingSessions: agentCounts.working,
+      blockedSessions: agentCounts.blocked,
+    }), t);
+  }
+
+  it('"Needs you" outranks a subagent still running', () => {
+    expect(rowText('blocked', false)).toBe('Needs you');
+  });
+
+  it('a finished subagent leaves the pane reading its own state', () => {
+    expect(rowText('idle', true)).toBe('Idle');
+    expect(rowText('blocked', true)).toBe('Needs you');
   });
 });
 

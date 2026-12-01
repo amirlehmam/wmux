@@ -9,7 +9,7 @@ vi.mock('electron', () => ({
 
 import {
   observePtyData, getActivity, clearActivity, markSubagentStop, markAllAgentsDone,
-  reportSubagent, endDeclaredSubagents, sanitizeSubagentText,
+  reportSubagent, endDeclaredSubagents, sanitizeSubagentText, endBackgroundTasks,
 } from '../../src/main/claude-observer';
 import { agentsForWorkspace, DECLARED_SUBAGENT_TTL_MS } from '../../src/renderer/store/agent-view';
 import { SplitNode, SurfaceId, PaneId } from '../../src/shared/types';
@@ -139,6 +139,66 @@ describe('subagents that skip the lifecycle hooks (#464)', () => {
     reportSubagent(surf, { id: 'p1', name: 'reviewer' });
     markAllAgentsDone(surf);
     expect(lines().running).toBe(1);
+  });
+});
+
+// Issue #483: the row read "Orchestrating · 1 agent" for the rest of the session
+// after its subagent had finished. Every hook is its own process racing to the
+// pipe, and the async ones (SubagentStart, PreToolUse) can land after the stop
+// they preceded — slower still through WSL interop. Arrival order reopened lines.
+describe('subagent reports are ordered by when the hook fired (#483)', () => {
+  beforeEach(() => { sendMock.mockClear(); clearActivity(surf); });
+
+  it('a SubagentStart that lands after its own stop does not reopen the line', () => {
+    reportSubagent(surf, { id: 'x1', name: 'general-purpose', toolUse: true, inferred: true, at: 100 });
+    reportSubagent(surf, { id: 'x1', done: true, at: 300 });
+    reportSubagent(surf, { id: 'x1', name: 'general-purpose', done: false, inferred: false, at: 50 });
+    expect(lines().running).toBe(0);
+  });
+
+  it('a tool event fired before the stop does not revive the line', () => {
+    reportSubagent(surf, { id: 'x1', name: 'web-fetch', toolUse: true, inferred: true, at: 100 });
+    reportSubagent(surf, { id: 'x1', done: true, at: 300 });
+    reportSubagent(surf, { id: 'x1', toolUse: true, inferred: true, at: 250 });
+    expect(lines().running).toBe(0);
+    // One fired after the stop is new work, as #464 intends.
+    reportSubagent(surf, { id: 'x1', toolUse: true, inferred: true, at: 400 });
+    expect(lines().running).toBe(1);
+  });
+
+  it('a tool event fired before the parent Stop does not revive what the Stop ended', () => {
+    reportSubagent(surf, { id: 'w1', name: 'web-fetch', toolUse: true, inferred: true, at: 100 });
+    markAllAgentsDone(surf, 200);
+    reportSubagent(surf, { id: 'w1', toolUse: true, inferred: true, at: 150 });
+    expect(lines().running).toBe(0);
+  });
+
+  it('reports without a stamp keep the arrival order (wmux report-subagent)', () => {
+    reportSubagent(surf, { id: 'p1', name: 'reviewer' });
+    reportSubagent(surf, { id: 'p1', done: true });
+    reportSubagent(surf, { id: 'p1', done: false });
+    expect(lines().running).toBe(1);
+  });
+});
+
+// The parent is told a background subagent finished through the same
+// <task-notification> as a background shell, and its <task-id> is the agent id.
+describe('the parent learning a background task ended (#483)', () => {
+  beforeEach(() => { sendMock.mockClear(); clearActivity(surf); });
+
+  it('ends the subagent line the notification names', () => {
+    reportSubagent(surf, { id: 'a5ce', name: 'general-purpose', done: false, inferred: false });
+    endBackgroundTasks(surf, ['a5ce']);
+    expect(lines().running).toBe(0);
+  });
+
+  it('ends a background shell as before, and touches nothing it does not name', () => {
+    reportSubagent(surf, { id: 'shell:b1', name: 'shell', kind: 'shell', done: false });
+    reportSubagent(surf, { id: 'other', name: 'planner' });
+    endBackgroundTasks(surf, ['b1']);
+    const agents = getActivity(surf)!.agents;
+    expect(agents.find(a => a.id === 'shell:b1')!.done).toBe(true);
+    expect(agents.find(a => a.id === 'other')!.done).toBe(false);
   });
 });
 

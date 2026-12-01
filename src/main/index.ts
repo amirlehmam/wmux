@@ -89,7 +89,7 @@ import { initUpdateChecker, getLatestUpdate } from './update-checker';
 import { getChangelog } from './changelog';
 import { initAgentIntegration } from './agent-integration';
 import {
-  applyExternalActivity, markSubagentStop, markAllAgentsDone, reportSubagent, endDeclaredSubagents,
+  applyExternalActivity, markSubagentStop, markAllAgentsDone, reportSubagent, endDeclaredSubagents, endBackgroundTasks,
 } from './claude-observer';
 import { handleAgentStateV2, setAnswerWriter, deliverAnswer } from './agent-state-rpc';
 import { applyHookToAgentState, hookEventName, type HookOrigin } from './agent-hook-bridge';
@@ -1256,26 +1256,32 @@ function fixDashboardContentType(): void {
 // SubagentStop (#464). Their line, created by their tool events, ends when the
 // parent's `Agent` call returns (`agentEnded`), and the parent's Stop is the
 // backstop for a line nothing ever announced (`inferred`).
+//
+// Every report carries the hook's fire time (`at`), because the hooks race to
+// the pipe and the async ones can land after the stop they preceded (#483).
 function applyHookLifecycle(params: any): void {
   const sid = params?.surfaceId as SurfaceId | undefined;
   if (!sid) return;
   const agentId = typeof params.agentId === 'string' ? params.agentId : '';
-  const name = typeof params.agentType === 'string' ? params.agentType : undefined;
-  if (params.event === 'SessionEnd') { endDeclaredSubagents(sid); return; }
+  const at = Number.isFinite(params.at) ? Number(params.at) : undefined;
+  if (params.event === 'SessionEnd') { endDeclaredSubagents(sid, at); return; }
   // A fresh Claude Code process: whatever the previous one left recorded here
   // ended with it, or at least is no longer this session's to report.
-  if (params.event === 'SessionStart' && params.freshSession === '1') endDeclaredSubagents(sid);
-  applyBackgroundShells(sid, params);
-  if (typeof params.agentEnded === 'string' && params.agentEnded) reportSubagent(sid, { id: params.agentEnded, done: true });
-  if (!agentId) {
-    if (params.event === 'SubagentStop') markSubagentStop(sid);
-    else if (params.event === 'Stop') markAllAgentsDone(sid);
-    return;
-  }
-  if (params.event === 'SubagentStart') reportSubagent(sid, { id: agentId, name, done: false, inferred: false });
-  else if (params.event === 'SubagentStop') reportSubagent(sid, { id: agentId, name, done: true });
+  if (params.event === 'SessionStart' && params.freshSession === '1') endDeclaredSubagents(sid, at);
+  applyBackgroundShells(sid, params, at);
+  if (typeof params.agentEnded === 'string' && params.agentEnded) reportSubagent(sid, { id: params.agentEnded, done: true, at });
+  if (agentId) applySubagentHook(sid, params, agentId, at);
+  else if (params.event === 'SubagentStop') markSubagentStop(sid);
+  else if (params.event === 'Stop') markAllAgentsDone(sid, at);
+}
+
+/** A hook fired from inside a subagent, or naming one: its declared line (#272). */
+function applySubagentHook(sid: SurfaceId, params: any, agentId: string, at: number | undefined): void {
+  const name = typeof params.agentType === 'string' ? params.agentType : undefined;
+  if (params.event === 'SubagentStart') reportSubagent(sid, { id: agentId, name, done: false, inferred: false, at });
+  else if (params.event === 'SubagentStop') reportSubagent(sid, { id: agentId, name, done: true, at });
   else if (params.event === 'PreToolUse') {
-    reportSubagent(sid, { id: agentId, name, detail: typeof params.tool === 'string' ? params.tool : undefined, toolUse: true, inferred: true });
+    reportSubagent(sid, { id: agentId, name, detail: typeof params.tool === 'string' ? params.tool : undefined, toolUse: true, inferred: true, at });
   }
 }
 
@@ -1294,8 +1300,11 @@ function applyHookLifecycle(params: any): void {
  * UserPromptSubmit; the hook reads those off the subagent's transcript. The
  * parent's Stop never ends one, for the same reason it never ends a #272
  * subagent: the shell outlives the turn by design.
+ *
+ * The same notification announces a background SUBAGENT finishing, with the
+ * agent id as its task id, so an ended id ends that subagent's line too (#483).
  */
-function applyBackgroundShells(sid: SurfaceId, params: any): void {
+function applyBackgroundShells(sid: SurfaceId, params: any, at: number | undefined): void {
   if (typeof params.bgTask === 'string' && params.bgTask) {
     reportSubagent(sid, {
       id: `shell:${params.bgTask}`,
@@ -1303,12 +1312,11 @@ function applyBackgroundShells(sid: SurfaceId, params: any): void {
       detail: typeof params.bgTaskDetail === 'string' ? params.bgTaskDetail : '',
       kind: 'shell',
       done: false,
+      at,
     });
   }
   if (typeof params.bgTasksEnded === 'string' && params.bgTasksEnded) {
-    for (const id of params.bgTasksEnded.split(',').slice(0, 32)) {
-      if (id) reportSubagent(sid, { id: `shell:${id}`, done: true });
-    }
+    endBackgroundTasks(sid, params.bgTasksEnded.split(','), at);
   }
 }
 

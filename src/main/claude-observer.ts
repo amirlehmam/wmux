@@ -47,6 +47,14 @@ export interface AgentActivity {
    */
   inferred?: boolean;
   /**
+   * When the hook that ended this line fired (#483). Hooks are separate
+   * processes racing to the pipe, and the async ones (SubagentStart, PreToolUse)
+   * can land after the stop they preceded, through WSL interop more so. A start
+   * or tool report fired before this moment is older news than the ending and
+   * must not reopen the line, or the row reads "Orchestrating" with nothing left.
+   */
+  endedAt?: number;
+  /**
    * `shell`: not a subagent at all but a shell the agent left running in the
    * background (issue #276). Drawn on the same line, counted apart — a pane
    * whose tests run on after the turn is not "Orchestrating" anything.
@@ -69,6 +77,11 @@ export interface SubagentReport {
   inferred?: boolean;
   /** See AgentActivity.kind. Set on the report that creates the line. */
   kind?: 'shell';
+  /**
+   * When the hook behind this report fired (the helper's `at`). Absent for a
+   * report over `wmux report-subagent`, which is applied in arrival order.
+   */
+  at?: number;
 }
 
 export interface ClaudeActivity {
@@ -375,12 +388,12 @@ export function markSubagentStop(surfaceId: SurfaceId): void {
  * the lifecycle truth that guarantees the sidebar never shows ghost agents
  * even if output parsing drifted (same failure class as issue #81).
  */
-export function markAllAgentsDone(surfaceId: SurfaceId): void {
+export function markAllAgentsDone(surfaceId: SurfaceId, at?: number): void {
   const activity = activities.get(surfaceId);
   if (!activity) return;
   // Declared subagents are left alone: the turn ending is not theirs (#272).
   // Except one that was only ever seen working, never starting (#464).
-  activity.agents.forEach(a => { if (!a.id || a.inferred) a.done = true; });
+  activity.agents.forEach(a => { if (!a.id || a.inferred) endLine(a, at); });
   activity.isDone = true;
   activity.lastTool = null;
   activity.lastUpdate = Date.now();
@@ -428,28 +441,11 @@ export function reportSubagent(surfaceId: SurfaceId, report: SubagentReport): bo
   if (!id) return false;
   const existing = activities.get(surfaceId)?.agents.find(a => a.id === id);
   if (!existing && report.done) return false;
-  // A subagent's background-shell endings are re-read from its transcript tail
-  // on every tool call it makes, so the same "done" arrives again and again.
-  // Ending a line that already ended changes nothing and must not broadcast.
-  if (existing?.done && report.done && isDoneOnly(report)) return true;
+  if (existing && changesNothing(existing, report)) return true;
   const activity = getOrCreate(surfaceId);
-  let agent = existing;
-  if (!agent) {
-    agent = { id, name: id, toolUses: 0, tokens: '', done: false };
-    if (report.inferred) agent.inferred = true;
-    activity.agents.push(agent);
-    if (activity.agents.length > MAX_TRACKED_AGENTS) activity.agents.shift();
-  }
-  const name = sanitizeSubagentText(report.name, MAX_SUBAGENT_NAME);
-  if (name) agent.name = name;
-  if (report.detail !== undefined) agent.detail = sanitizeSubagentText(report.detail, MAX_SUBAGENT_DETAIL);
-  if (report.toolUse) agent.toolUses++;
-  if (report.kind) agent.kind = report.kind;
-  if (report.inferred === false) delete agent.inferred;
-  // A subagent continued after its call returned works again. Only for a line
-  // the parent's Stop can end, or a late tool event would revive one for good.
-  if (report.toolUse && agent.inferred) agent.done = false;
-  if (report.done !== undefined) agent.done = report.done;
+  const agent = existing ?? addLine(activity, id, report);
+  applyReportFields(agent, report);
+  applyRunState(agent, report);
   const now = Date.now();
   agent.touchedAt = now;
   activity.lastUpdate = now;
@@ -457,13 +453,81 @@ export function reportSubagent(surfaceId: SurfaceId, report: SubagentReport): bo
   return true;
 }
 
+/**
+ * The parent was told background tasks ended (#276, #483): a
+ * `<task-notification>`, or a `TaskStop`. Claude Code reports a background
+ * SUBAGENT finishing through the same notification as a shell, and its task id
+ * is the agent id, so each id ends the shell line `shell:<id>` or the subagent
+ * line `<id>`, whichever exists. It is the parent's own word that the work is
+ * over, so it holds even when the subagent's SubagentStop was lost or late.
+ */
+export function endBackgroundTasks(surfaceId: SurfaceId, ids: readonly string[], at?: number): void {
+  for (const id of ids.slice(0, 32)) {
+    if (!id) continue;
+    reportSubagent(surfaceId, { id: `shell:${id}`, done: true, at });
+    reportSubagent(surfaceId, { id, done: true, at });
+  }
+}
+
+/** A report that leaves an existing line as it is, and must not broadcast. */
+function changesNothing(existing: AgentActivity, report: SubagentReport): boolean {
+  if (!existing.done) return false;
+  // A subagent's background-shell endings are re-read from its transcript tail
+  // on every tool call it makes, so the same "done" arrives again and again.
+  if (report.done) return isDoneOnly(report);
+  // Fired before the line ended: a late async hook, not new work (#483).
+  return firedBefore(report.at, existing.endedAt);
+}
+
+/** A new line for a subagent first seen in this report. */
+function addLine(activity: ClaudeActivity, id: string, report: SubagentReport): AgentActivity {
+  const agent: AgentActivity = { id, name: id, toolUses: 0, tokens: '', done: false };
+  if (report.inferred) agent.inferred = true;
+  activity.agents.push(agent);
+  if (activity.agents.length > MAX_TRACKED_AGENTS) activity.agents.shift();
+  return agent;
+}
+
+/** The descriptive fields a report carries. Each one is optional and sticky. */
+function applyReportFields(agent: AgentActivity, report: SubagentReport): void {
+  const name = sanitizeSubagentText(report.name, MAX_SUBAGENT_NAME);
+  if (name) agent.name = name;
+  if (report.detail !== undefined) agent.detail = sanitizeSubagentText(report.detail, MAX_SUBAGENT_DETAIL);
+  if (report.toolUse) agent.toolUses++;
+  if (report.kind) agent.kind = report.kind;
+  if (report.inferred === false) delete agent.inferred;
+}
+
+/** Whether the line runs or has ended, and when it ended. */
+function applyRunState(agent: AgentActivity, report: SubagentReport): void {
+  // A subagent continued after its call returned works again. Only for a line
+  // the parent's Stop can end, or a late tool event would revive one for good.
+  if (report.toolUse && agent.inferred) agent.done = false;
+  if (report.done !== undefined) agent.done = report.done;
+  if (!agent.done) delete agent.endedAt;
+  else if (report.done) agent.endedAt = report.at ?? Date.now();
+}
+
+/** Was a report fired before the line ended? Unstamped reports never are. */
+function firedBefore(at: number | undefined, endedAt: number | undefined): boolean {
+  return Number.isFinite(at) && Number.isFinite(endedAt) && (at as number) < (endedAt as number);
+}
+
+/** Mark one line ended, recording when, unless it already was. */
+function endLine(agent: AgentActivity, at: number | undefined): boolean {
+  if (agent.done) return false;
+  agent.done = true;
+  agent.endedAt = at ?? Date.now();
+  return true;
+}
+
 /** The session is over (SessionEnd, release-agent): nothing it declared runs on. */
-export function endDeclaredSubagents(surfaceId: SurfaceId): void {
+export function endDeclaredSubagents(surfaceId: SurfaceId, at?: number): void {
   const activity = activities.get(surfaceId);
   if (!activity) return;
   let changed = false;
   for (const a of activity.agents) {
-    if (a.id && !a.done) { a.done = true; changed = true; }
+    if (a.id && endLine(a, at)) changed = true;
   }
   if (!changed) return;
   activity.lastUpdate = Date.now();
