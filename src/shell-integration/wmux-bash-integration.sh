@@ -58,13 +58,19 @@ _wmux_report() {
     # socket mounted into the container), relay the same V1 line through
     # `wmux raw-v1` instead — the `wmux` shim resolves to `node "$WMUX_CLI"`,
     # which already speaks TCP to a `wmux bridge` (issue #78) and connects to a
-    # Unix socket named by WMUX_PIPE. No protocol is duplicated here. The socket
-    # test keeps a Windows host, whose WMUX_PIPE is a named pipe, on the native
-    # route below.
+    # Unix socket named by WMUX_PIPE. No protocol is duplicated here.
+    #
+    # The socket case is only for a POSIX shell that is not a Windows bash: a
+    # Windows host (Git Bash, or a WSL pane) has a named pipe in WMUX_PIPE and
+    # takes the native route below. The path is matched as a string first, as
+    # the CLI does (a Unix socket path starts with '/'), so a named pipe is never
+    # handed to `test -S`, which would open it from Git Bash.
     #
     # Fire-and-forget: backgrounded with output discarded, so a slow or absent
     # bridge delays no prompt and fails no command.
-    if { [ -n "${WMUX_REMOTE}" ] || [ -S "${WMUX_PIPE-}" ]; } && command -v wmux &>/dev/null; then
+    if { [ -n "${WMUX_REMOTE}" ] ||
+         { [ -z "$_wmux_windows" ] && [[ "${WMUX_PIPE-}" == /* ]] && [ -S "${WMUX_PIPE}" ]; }; } &&
+       command -v wmux &>/dev/null; then
         ( wmux raw-v1 "$msg" >/dev/null 2>&1 & )
         return
     fi

@@ -17,7 +17,10 @@ const SH = path.join(__dirname, '..', '..', 'src', 'shell-integration', 'wmux-ba
 
 describe.skipIf(process.platform === 'win32')('reports from a container reach a Unix socket bridge', () => {
   /** Runs one `_wmux_report` with a stub `wmux` on PATH; returns what the stub was called with. */
-  async function relayedCalls(env: Record<string, string>, opts: { socket: boolean }): Promise<string[]> {
+  async function relayedCalls(
+    env: Record<string, string>,
+    opts: { socket: boolean; setup?: string[] },
+  ): Promise<string[]> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-relay-'));
     const calls = path.join(dir, 'calls');
     fs.mkdirSync(path.join(dir, 'bin'));
@@ -27,6 +30,7 @@ describe.skipIf(process.platform === 'win32')('reports from a container reach a 
     if (opts.socket) await new Promise<void>((resolve) => server.listen(sock, resolve));
     try {
       const run = [
+        ...(opts.setup ?? []),
         `source '${SH}'`,
         'trap - DEBUG',
         '_wmux_report "report_startup_command surf cd /work"',
@@ -60,6 +64,15 @@ describe.skipIf(process.platform === 'win32')('reports from a container reach a 
 
   it('keeps a named-pipe WMUX_PIPE on the native route', async () => {
     const calls = await relayedCalls({ WMUX_PIPE: '\\\\.\\pipe\\wmux' }, { socket: false });
+    expect(calls).toEqual([]);
+  });
+
+  it('never relays over a Unix socket from a Windows bash, even when WMUX_PIPE names a socket', async () => {
+    // Git Bash and Cygwin set _wmux_windows; their WMUX_PIPE is the host's named pipe.
+    const calls = await relayedCalls(
+      { WMUX_PIPE: '<sock>' },
+      { socket: true, setup: ['OSTYPE=msys', 'WMUX_NODE=/nonexistent'] },
+    );
     expect(calls).toEqual([]);
   });
 
