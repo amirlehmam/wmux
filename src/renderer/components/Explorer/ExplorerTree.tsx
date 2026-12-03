@@ -21,6 +21,8 @@ interface ExplorerTreeProps {
   onViewChanges?: (row: ExplorerRow) => void;
   /** Tooltip for that click, already translated. */
   viewChangesLabel?: string;
+  /** The folder a drag of files is over (rel-path), so its row can say where a drop would land. */
+  dropTarget?: string | null;
 }
 
 /**
@@ -82,7 +84,7 @@ function describeRow(
 
 export function ExplorerTree({
   rows, selectedRelPath, onToggleDir, onSelect, onActivate, onContextMenu,
-  diffStats, touched, onViewChanges, viewChangesLabel,
+  diffStats, touched, onViewChanges, viewChangesLabel, dropTarget,
 }: ExplorerTreeProps): React.JSX.Element {
   // Roving tabIndex (ARIA tree pattern): exactly one row is a tab stop at a
   // time, everything else is -1. This is deliberately separate from
@@ -190,6 +192,8 @@ export function ExplorerTree({
             key={row.relPath}
             ref={(el) => { rowEls.current[index] = el; }}
             role="treeitem"
+            // Where the panel's drop handling finds the row a drag is over.
+            data-relpath={row.relPath}
             tabIndex={isFocused ? 0 : -1}
             aria-level={row.depth + 1}
             aria-expanded={isDir ? row.expanded : undefined}
@@ -201,6 +205,7 @@ export function ExplorerTree({
               dimmed ? 'explorer-row--dimmed' : '',
               isLink ? 'explorer-row--link' : '',
               stat ? 'explorer-row--changed' : '',
+              isDir && dropTarget === row.relPath ? 'explorer-row--drop-target' : '',
             ].filter(Boolean).join(' ')}
             style={{ paddingLeft: 8 + row.depth * 14 }}
             title={describeRow(row.entry.name, stat, agentTouched)}

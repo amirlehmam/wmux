@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
+
+/**
+ * ipc-handlers.ts needs Electron and cannot be imported here, nor can the preload or the panel, so what
+ * only their wiring decides is pinned at the source: who may start, cancel and answer a copy, and that the
+ * window never supplies a path of its own.
+ */
+const read = (rel: string): string => fs.readFileSync(path.resolve(__dirname, '../..', rel), 'utf8');
+const handlers = read('src/main/ipc-handlers.ts');
+
+function handlerBody(channel: string): string {
+  const start = handlers.indexOf(`IPC_CHANNELS.${channel},`);
+  expect(start, channel).toBeGreaterThan(-1);
+  const next = handlers.indexOf('ipcMain.handle(', start);
+  return handlers.slice(start, next < 0 ? undefined : next);
+}
+
+describe('the copy handlers in ipc-handlers.ts', () => {
+  const start = handlerBody('EXPLORER_TRANSFER_START');
+
+  it('start picks the destination from main\'s own state: the ssh target first, then the gated local root', () => {
+    const remote = start.indexOf('remoteTargetFor(surfaceId, sender)');
+    const local = start.indexOf('explorerRootFor(surfaceId, sender)');
+    expect(remote).toBeGreaterThan(-1);
+    expect(local).toBeGreaterThan(remote);
+    expect(start).toContain('sshBackend(target)');
+    expect(start).toContain('localBackend(root.realRoot');
+  });
+
+  it('start never takes a root, an absolute destination or a backend from the window', () => {
+    expect(start).toContain('async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown)');
+    expect(start).not.toMatch(/localBackend\((?!root\.realRoot)/);
+    // a refused gate answers with its error and starts nothing
+    expect(start).toContain("if ('error' in root) return root;");
+  });
+
+  it('a copy into a WSL folder starts that folder\'s git polls over, like a save does', () => {
+    expect(start).toContain('noteWslWrite(inside)');
+  });
+
+  it('a window that closes stops what it started, once per window', () => {
+    expect(start).toContain("sender.once('destroyed', () => cancelTransfersOf(sender.id))");
+    expect(start).toContain('transferOwners');
+  });
+
+  it('progress goes only to the window that started the job, and only while it exists', () => {
+    expect(start).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
+    expect(start).toContain('!sender.isDestroyed()');
+  });
+
+  it('cancel and answer are checked against the asking window', () => {
+    expect(handlerBody('EXPLORER_TRANSFER_CANCEL')).toContain('cancelTransfer(event.sender.id, jobId)');
+    expect(handlerBody('EXPLORER_TRANSFER_RESOLVE')).toContain('resolveTransferConflict(event.sender.id, jobId, action, applyToAll)');
+  });
+});
+
+describe('the preload bridge', () => {
+  const preload = read('src/preload/index.ts');
+  const bridge = preload.slice(preload.indexOf('transfer: {'), preload.indexOf('code: {'));
+
+  it('takes File objects and turns them into paths itself, so the window cannot name a path', () => {
+    expect(bridge).toContain('start: (surfaceId: string, destRelPath: string, files: File[])');
+    expect(bridge).toContain('webUtils.getPathForFile(file)');
+    expect(bridge).toContain('IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths');
+    expect(bridge).not.toMatch(/start: \([^)]*paths: string\[\]/);
+  });
+
+  it('hands back an unsubscribe for the progress listener', () => {
+    expect(bridge).toContain('ipcRenderer.removeListener(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, handler)');
+  });
+});
+
+describe('the explorer panel', () => {
+  const panel = read('src/renderer/components/Explorer/ExplorerPanel.tsx');
+  const tree = read('src/renderer/components/Explorer/ExplorerTree.tsx');
+
+  it('only claims drags that carry files, and always claims those so the window never opens a dropped file', () => {
+    const over = panel.slice(panel.indexOf('const handleDragOver'), panel.indexOf('const handleDragLeave'));
+    expect(over.indexOf('carriesFiles(e.dataTransfer?.types)')).toBeLessThan(over.indexOf('e.preventDefault()'));
+    expect(over).toContain("e.dataTransfer.dropEffect = dropEnabled ? 'copy' : 'none'");
+    const drop = panel.slice(panel.indexOf('const handleDrop'), panel.indexOf('// Hovering a closed folder'));
+    expect(drop.indexOf('carriesFiles(e.dataTransfer?.types)')).toBeLessThan(drop.indexOf('e.preventDefault()'));
+    expect(drop.indexOf('e.preventDefault()')).toBeLessThan(drop.indexOf('if (!dropEnabled) return;'));
+    expect(drop).toContain('transfers.start(dropDestination(e), Array.from(e.dataTransfer.files))');
+  });
+
+  it('handles the drag on the body, so the empty space under the tree counts as the root', () => {
+    expect(panel).toMatch(/className=\{`explorer-panel__body[^`]*`\}\s+onDragEnter=\{handleDragOver\}\s+onDragOver=\{handleDragOver\}\s+onDragLeave=\{handleDragLeave\}\s+onDrop=\{handleDrop\}/);
+  });
+
+  it('reloads the tree only when a copy of THIS pane\'s folder ends', () => {
+    expect(panel).toContain('if (job.surfaceId === surfaceId) reloadRef.current();');
+  });
+
+  it('rows carry the rel-path the drop handling looks for', () => {
+    expect(tree).toContain('data-relpath={row.relPath}');
+    expect(tree).toContain("isDir && dropTarget === row.relPath ? 'explorer-row--drop-target' : ''");
+  });
+});

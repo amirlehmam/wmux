@@ -112,7 +112,7 @@ and stop, to the console and `%APPDATA%\wmux\logs\main.log`:
 
 `loc=ssh|wsl` is where the call ran, `prio=fg|bg` who asked, `wait` the ms queued behind the cap, `via=worker|spawn`
 which way it travelled (only where a worker is in play) and `cold=1` that it had to start, or wait for the
-start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `create`, `rename`, `delete`,
+start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `upload`, `create`, `rename`, `delete`,
 `git:batch`, `git:fingerprint`, `git:<subcommand>`). A worker start's `reason` is `first`, `click`, `warm` or
 `restart`; a stop's is `idle`, `timeout`, `protocol`, `clear`, `quit`, `exit` or `closed-by-peer`.
 
@@ -143,6 +143,42 @@ persistent `wsl.exe` per distro serves the reads. It differs in a few places:
 - a save through wmux into the distro invalidates its snapshot (`noteWslWrite`).
 
 The explorer's own listing and reading of a WSL folder is not on this layer; see `wsl-explorer.md`.
+
+## Dropping files into the explorer
+
+Files and folders dragged from Windows Explorer onto the folder view are copied into the folder under the
+cursor (a file row means the folder holding it, the empty space below the tree the root). It works the same on a
+Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the one engine and each place is a
+`TransferBackend` (`explorer-transfer-backend.ts`).
+
+- **It never holds the window.** The drop is answered with a job id at once and the copy runs in the main
+  process. Progress (files, bytes, the name of the file being copied, never a path) is pushed to the window that
+  started it at most every 100 ms; the bar under the tree has a Cancel.
+- **Names that exist are asked about, never overwritten.** Replace, Keep both (`name (1).ext`) or Skip, with "do this
+  for all conflicts". A dropped folder merges into a folder of the same name; only files inside it can clash. The
+  answer is accepted only while the job is waiting for one, and only from the window that started it. A name that
+  appears between the check and the write is caught again at the last step and asked about the same way.
+- **What is copied.** Regular files and folders. Links, junctions and anything else are skipped and counted, and a
+  dropped folder is walked without crossing a link. One file failing does not end the batch; an unreachable host
+  does. The copy keeps a file's modified time on Windows and WSL folders.
+- **The jail is the explorer's.** The destination is a relative folder under the pane's root, resolved through
+  `resolveInRoot` for every file (a link swapped in for a folder between two files is refused), or through the
+  remote jail walk for an ssh workspace. The window sends `File` objects, not paths: only the preload can turn one
+  into a path.
+- **Windows and WSL folders** are written through the file system (the WSL share for a WSL folder): a hidden temp
+  file next to the target, then a rename, so a reader never sees half a file and a cancel leaves nothing behind. A
+  WSL folder starts its git polls' back-off over afterwards, as a save does.
+- **ssh workspaces** send the file in 1 MiB chunks to a hidden `.wmux-upload.<id>` file in the destination folder
+  and finish it with a rename (without Replace, a hard link that fails when the name exists). Each chunk is one
+  `write` request, so it goes through the gate and is never re-run on a guess: when an answer is lost the temp file's size says
+  whether the chunk landed, and only a chunk that did not is sent again, once. A chunk is only appended at the exact
+  offset the temp file has reached. The trace shows each request as `op=upload`.
+
+Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),
+every further chunk one more, a folder made for a dropped folder one.
+
+Not verified without Windows: dragging from a real Windows Explorer window, copying across a real WSL share, and the
+throughput of the chunk requests over a real `wsl.exe -> ssh` chain.
 
 ## What the argv validation is not
 

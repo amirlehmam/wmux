@@ -4,6 +4,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
   type AgentViewerBridge, type AgentViewerEvent,
+  type ExplorerConflictAction, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import type { BrowserHistory } from '../shared/browser-history';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -511,6 +512,35 @@ contextBridge.exposeInMainWorld('wmux', {
     // it means. Resolves to the accepted Windows path, or null.
     reportOsc7: (surfaceId: string, data: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_REPORT_OSC7, surfaceId, data),
+    // Copy files dropped on the explorer into one of its folders. `destRelPath` is
+    // RELATIVE to the pane's root ('' = the root itself). The files are real
+    // File objects: only the preload can turn one into a path (webUtils), and a
+    // renderer that could pass its own path strings would have a way to send any
+    // file of this machine anywhere the explorer reaches. Resolves at once with a
+    // job id (or the reason nothing started); the copy itself reports through
+    // `onTransferProgress`.
+    transfer: {
+      start: (surfaceId: string, destRelPath: string, files: File[]): Promise<ExplorerTransferStart> => {
+        const paths: string[] = [];
+        for (const file of Array.isArray(files) ? files : []) {
+          try {
+            const localPath = webUtils.getPathForFile(file);
+            if (localPath) paths.push(localPath);
+          } catch {
+            // Not a dropped File: it names no path.
+          }
+        }
+        return ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths);
+      },
+      cancel: (jobId: string): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_CANCEL, jobId),
+      resolve: (jobId: string, action: ExplorerConflictAction, applyToAll: boolean): Promise<boolean> =>
+        ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_RESOLVE, jobId, action, applyToAll),
+      onProgress: (callback: (progress: ExplorerTransferProgress) => void): (() => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, progress: ExplorerTransferProgress) => callback(progress);
+        ipcRenderer.on(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, handler);
+        return () => ipcRenderer.removeListener(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, handler);
+      },
+    },
   },
   code: {
     // Same rule as `explorer` above: a surfaceId and a RELATIVE path, never an

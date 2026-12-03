@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import {
+  carriesFiles, dropTargetFor, formatBytes, isSettled, progressFraction, refusedView, transferErrorKey, upsertJob,
+} from '../../src/renderer/components/Explorer/explorer-transfer-state';
+import type { ExplorerRow } from '../../src/renderer/components/Explorer/explorer-state';
+import type { ExplorerTransferProgress } from '../../src/shared/types';
+import { en } from '../../src/renderer/i18n/locales/en';
+
+const row = (relPath: string, kind: 'file' | 'dir' | 'symlink'): ExplorerRow => ({
+  entry: { name: relPath.split('/').pop() ?? relPath, kind, size: 0, mtimeMs: 0, viewable: kind === 'file' },
+  relPath, depth: 0, expanded: false,
+});
+
+const job = (over: Partial<ExplorerTransferProgress> = {}): ExplorerTransferProgress => ({
+  jobId: 'j1', surfaceId: 's', destRelPath: '', state: 'running', bytesDone: 0, bytesTotal: 0,
+  filesDone: 0, filesTotal: 0, skipped: 0, failed: 0, current: '', ...over,
+});
+
+describe('carriesFiles', () => {
+  it('is true only for a drag that carries files from outside', () => {
+    expect(carriesFiles(['Files'])).toBe(true);
+    expect(carriesFiles(['text/plain', 'Files'])).toBe(true);
+    // A tab, a workspace and a link have their own types and are not something to copy.
+    expect(carriesFiles(['application/wmux-surface'])).toBe(false);
+    expect(carriesFiles(['text/uri-list'])).toBe(false);
+    expect(carriesFiles([])).toBe(false);
+    expect(carriesFiles(undefined)).toBe(false);
+    expect(carriesFiles(null)).toBe(false);
+  });
+
+  it('reads a DOMStringList-shaped value as well as an array', () => {
+    const list = { length: 2, 0: 'text/plain', 1: 'Files' } as unknown as ArrayLike<string>;
+    expect(carriesFiles(list)).toBe(true);
+  });
+});
+
+describe('dropTargetFor', () => {
+  it('is the folder itself for a folder row, the holding folder for a file row, the root elsewhere', () => {
+    expect(dropTargetFor(row('src', 'dir'))).toBe('src');
+    expect(dropTargetFor(row('src/lib', 'dir'))).toBe('src/lib');
+    expect(dropTargetFor(row('src/lib/a.ts', 'file'))).toBe('src/lib');
+    expect(dropTargetFor(row('top.txt', 'file'))).toBe('');
+    expect(dropTargetFor(row('src/link', 'symlink'))).toBe('src');
+    expect(dropTargetFor(null)).toBe('');
+  });
+});
+
+describe('formatBytes', () => {
+  it('scales, keeps one decimal below 100, and survives nonsense', () => {
+    expect(formatBytes(0)).toBe('0 B');
+    expect(formatBytes(1023)).toBe('1023 B');
+    expect(formatBytes(1536)).toBe('1.5 KB');
+    expect(formatBytes(150 * 1024)).toBe('150 KB');
+    expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
+    expect(formatBytes(3.25 * 1024 ** 3)).toBe('3.3 GB');
+    expect(formatBytes(2 * 1024 ** 5)).toBe('2048 TB');
+    expect(formatBytes(-1)).toBe('0 B');
+    expect(formatBytes(Number.NaN)).toBe('0 B');
+  });
+});
+
+describe('progressFraction', () => {
+  it('follows bytes when there are any, files when there are none, and is 0 with nothing to measure', () => {
+    expect(progressFraction(job({ bytesDone: 25, bytesTotal: 100, filesDone: 3, filesTotal: 3 }))).toBe(0.25);
+    expect(progressFraction(job({ filesDone: 1, filesTotal: 4 }))).toBe(0.25);
+    expect(progressFraction(job())).toBe(0);
+    expect(progressFraction(job({ bytesDone: 200, bytesTotal: 100 }))).toBe(1);
+    expect(progressFraction(job({ bytesDone: -5, bytesTotal: 100 }))).toBe(0);
+  });
+});
+
+describe('jobs', () => {
+  it('isSettled is the three end states', () => {
+    for (const s of ['done', 'cancelled', 'failed'] as const) expect(isSettled(s)).toBe(true);
+    for (const s of ['scanning', 'running', 'awaiting-conflict'] as const) expect(isSettled(s)).toBe(false);
+  });
+
+  it('upsertJob adds in start order and replaces by id', () => {
+    let jobs = upsertJob([], job({ jobId: 'a' }));
+    jobs = upsertJob(jobs, job({ jobId: 'b' }));
+    jobs = upsertJob(jobs, job({ jobId: 'a', filesDone: 2 }));
+    expect(jobs.map((j) => [j.jobId, j.filesDone])).toEqual([['a', 2], ['b', 0]]);
+  });
+
+  it('a late message cannot revive a job that has ended', () => {
+    const ended = upsertJob([], job({ state: 'done' }));
+    expect(upsertJob(ended, job({ state: 'running' }))).toBe(ended);
+    expect(upsertJob(ended, job({ state: 'failed' }))[0].state).toBe('failed');
+  });
+
+  it('a refused drop is shown as a failed job with its reason and no counts', () => {
+    expect(refusedView('r1', 's', 'a/b', 'ssh-unreachable')).toEqual(job({
+      jobId: 'r1', destRelPath: 'a/b', state: 'failed', error: 'ssh-unreachable',
+    }));
+  });
+});
+
+describe('transferErrorKey', () => {
+  it('uses the explorer wording, except where "too large to view" would be wrong', () => {
+    expect(transferErrorKey('denied')).toBe('explorer.error.denied');
+    expect(transferErrorKey('ssh-unreachable')).toBe('explorer.error.ssh-unreachable');
+    expect(transferErrorKey('too_large')).toBe('explorer.transfer.error.tooMany');
+    for (const code of ['denied', 'too_large', 'write_failed', 'conflict', 'not_found', 'invalid_path'] as const) {
+      expect(en[transferErrorKey(code) as keyof typeof en], code).toBeTruthy();
+    }
+  });
+});

@@ -57,6 +57,15 @@ import {
 } from './ssh-markdown';
 import { remoteListDir } from './ssh-explorer';
 import {
+  cancelTransfer,
+  cancelTransfersOf,
+  localBackend,
+  resolveTransferConflict,
+  sshBackend,
+  startTransfer,
+} from './explorer-transfer';
+import type { TransferBackend } from './explorer-transfer-backend';
+import {
   ownedRemoteTarget,
   readRemoteFile,
   saveGrantedRemoteFile,
@@ -1655,6 +1664,48 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         },
       );
     },
+  );
+
+  // Files dropped on the explorer, copied into the folder it shows (explorer-transfer.ts). The
+  // window names a surface, a RELATIVE destination folder and the dropped files' paths (which only
+  // the preload could read off real File objects); main picks the root or the ssh target itself,
+  // exactly as for a listing, and answers with a job id while the copy runs in the background.
+  const transferOwners = new WeakSet<Electron.WebContents>();
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_TRANSFER_START,
+    async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown) => {
+      const sender = event.sender;
+      const target = await remoteTargetFor(surfaceId, sender);
+      let backend: TransferBackend;
+      if (target) {
+        backend = sshBackend(target);
+      } else {
+        const root = explorerRootFor(surfaceId, sender);
+        if ('error' in root) return root;
+        backend = localBackend(root.realRoot, (inside) => noteWslWrite(inside)); // a drop into a WSL folder starts its polls' back-off over
+      }
+      if (!transferOwners.has(sender)) {
+        transferOwners.add(sender);
+        // Nobody is left to answer a conflict or to see the result: stop what this window started.
+        sender.once('destroyed', () => cancelTransfersOf(sender.id));
+      }
+      return startTransfer({
+        ownerId: sender.id,
+        surfaceId: surfaceId as string,
+        destRelPath: typeof destRelPath === 'string' ? destRelPath : '',
+        sources: paths,
+        backend,
+        send: (progress) => {
+          if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+        },
+      });
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_TRANSFER_CANCEL, (event, jobId: unknown) => cancelTransfer(event.sender.id, jobId));
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_TRANSFER_RESOLVE,
+    (event, jobId: unknown, action: unknown, applyToAll: unknown) =>
+      resolveTransferConflict(event.sender.id, jobId, action, applyToAll),
   );
 
   // OSC 7 (#378): a shell announcing its directory through its own output —
