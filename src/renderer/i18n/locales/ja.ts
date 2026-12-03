@@ -355,6 +355,7 @@ export const ja: Translation = {
   'explorer.error.no_root': 'このペインはまだ作業ディレクトリを報告していません',
   'explorer.error.remote': 'このペインは SSH セッション内です',
   'explorer.error.ssh-unreachable': 'SSH でリモートホストに接続できませんでした',
+  'explorer.error.no_file': 'これらの項目はディスク上のファイルではありません。zip や添付ファイルの中身ではなく、ファイル自体をドラッグしてください',
   'explorer.error.invalid_path': 'そのパスは許可されていません',
   'explorer.error.outside_root': 'そのパスはペインのフォルダーの外です',
   'explorer.error.not_found': 'フォルダーが見つかりません',

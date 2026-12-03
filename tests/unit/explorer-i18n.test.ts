@@ -21,6 +21,8 @@ const CODES: ExplorerErrorCode[] = [
   'not_granted', 'conflict', 'write_failed',
   // Remote (ssh) explorer.
   'ssh-unreachable',
+  // Dropped items that are not files on disk.
+  'no_file',
 ];
 
 describe('explorer error keys', () => {

@@ -9,6 +9,7 @@ import {
   activeTransferCount,
   cancelTransfer,
   cancelTransfersOf,
+  isExtractionTemp,
   isSafeLocalName,
   localBackend,
   resolveTransferConflict,
@@ -879,6 +880,24 @@ describe('progress for a file dragged out', () => {
   });
 });
 
+describe('isExtractionTemp', () => {
+  it('recognises where an archive was unpacked for a drop: the temp folder and the archivers\' own folders', () => {
+    const tmp = path.join(os.tmpdir());
+    expect(isExtractionTemp(path.join(tmp, 'Temp1_archive.zip', 'inner.txt'))).toBe(true);
+    expect(isExtractionTemp(path.join(tmp, 'anything', 'file.bin'))).toBe(true);
+    expect(isExtractionTemp('C:\\Users\\me\\AppData\\Local\\Temp\\7zE1A2B3C4D\\file.txt', 'C:\\somewhere\\else')).toBe(true);
+    expect(isExtractionTemp('C:\\Users\\me\\AppData\\Local\\Temp\\Rar$DRa12345.6789\\a.txt', 'C:\\somewhere\\else')).toBe(true);
+    expect(isExtractionTemp('/home/me/Temp2_pics.zip/a.png', '/elsewhere')).toBe(true);
+  });
+
+  it('leaves an ordinary path alone, including a folder that merely has Temp in its name', () => {
+    expect(isExtractionTemp('/home/me/docs/archive.zip', '/tmp')).toBe(false);
+    expect(isExtractionTemp('/home/me/Temporary/a.txt', '/tmp')).toBe(false);
+    expect(isExtractionTemp('/home/me/mytmp/a.txt', '/tmp')).toBe(false);
+    expect(isExtractionTemp('/tmpfoo/a.txt', '/tmp')).toBe(false);
+  });
+});
+
 describe('the trace line of a finished copy', () => {
   let dir: string;
   let lines: string[];
@@ -904,7 +923,7 @@ describe('the trace line of a finished copy', () => {
     const zip = path.join(dir, 'archive.zip');
     fs.writeFileSync(zip, Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]));
     await drop([zip]);
-    expect(lines[0]).toMatch(/^ssh-trace op=transfer dir=in sources=1 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=\d+$/);
+    expect(lines[0]).toMatch(/^ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=1 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=\d+$/);
   });
 
   it('counts the folders and files under a dropped folder, which is how an unpacked drop shows', async () => {
@@ -912,7 +931,42 @@ describe('the trace line of a finished copy', () => {
     fs.writeFileSync(path.join(dir, 'proj', 'a.txt'), 'a');
     fs.writeFileSync(path.join(dir, 'proj', 'sub', 'b.txt'), 'bb');
     await drop([path.join(dir, 'proj')]);
-    expect(lines[0]).toContain('sources=1 dirs=2 files=2 bytes=3');
+    expect(lines[0]).toContain('sources=1 nopath=0 srcdirs=1 srczips=0 srczipdirs=0 srctemp=1 dirs=2 files=2 bytes=3');
+  });
+
+  it('flags a folder that is named like a zip, which is what an archive unpacked on the way in looks like', async () => {
+    const folder = path.join(dir, 'looks-like.zip');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, 'inner.txt'), 'x');
+    const real = path.join(dir, 'real.zip');
+    fs.writeFileSync(real, 'PK');
+    const backend = new MemoryBackend();
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [folder, real], backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    expect(lines[0]).toContain('sources=2 nopath=0 srcdirs=1 srczips=2 srczipdirs=1 srctemp=2');
+  });
+
+  it('counts dropped items that had no path on disk, and skips them rather than losing them silently', async () => {
+    const real = path.join(dir, 'real.txt');
+    fs.writeFileSync(real, 'x');
+    const backend = new MemoryBackend();
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [real], unreadable: 3, backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    expect(seen.at(-1)).toMatchObject({ skipped: 3, filesDone: 1 });
+    expect(lines[0]).toContain('sources=1 nopath=3');
+  });
+
+  it('says why nothing was started when every dropped item had no path, instead of staying silent', async () => {
+    const backend = new MemoryBackend();
+    const result = await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [], unreadable: 2, backend, send: () => undefined });
+    expect(result).toMatchObject({ code: 'no_file' });
+    expect(lines).toEqual([]);
+    // an empty drop with nothing unreadable is still just invalid
+    expect(await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [], backend, send: () => undefined })).toMatchObject({ code: 'invalid_path' });
   });
 
   it('holds no path and no name', async () => {
@@ -927,7 +981,7 @@ describe('the trace line of a finished copy', () => {
     job.update(10);
     job.finish();
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/dir=out sources=1 dirs=0 files=1 bytes=10 skipped=0 failed=0 state=done/);
+    expect(lines[0]).toMatch(/dir=out sources=1 nopath=0 srcdirs=0 srczips=0 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=10 skipped=0 failed=0 state=done/);
   });
 
   it('says cancelled and failed as such', () => {

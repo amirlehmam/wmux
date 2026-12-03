@@ -521,7 +521,7 @@ contextBridge.exposeInMainWorld('wmux', {
     // `onTransferProgress`.
     // Dragging an entry OUT of the tree. A surface and a RELATIVE path: main resolves it through the jail (a
     // Windows or WSL entry, dragged by the OS from where it is) or fetches it from the host first (an ssh
-    // file, dragged from a temp copy once the bar says it is ready).
+    // file, dragged from a temp copy once it has been fetched).
     drag: {
       start: (surfaceId: string, relPath: string): void =>
         ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath),
@@ -535,15 +535,20 @@ contextBridge.exposeInMainWorld('wmux', {
     transfer: {
       start: (surfaceId: string, destRelPath: string, files: File[]): Promise<ExplorerTransferStart> => {
         const paths: string[] = [];
+        let unreadable = 0;
         for (const file of Array.isArray(files) ? files : []) {
           try {
             const localPath = webUtils.getPathForFile(file);
             if (localPath) paths.push(localPath);
+            else unreadable++;
           } catch {
             // Not a dropped File: it names no path.
+            unreadable++;
           }
         }
-        return ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths);
+        // An item with no path is one Windows made up for the drop (the contents of an opened zip, an
+        // attachment): it is not a file on disk, so it is counted and reported, never silently left out.
+        return ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths, unreadable);
       },
       cancel: (jobId: string): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_CANCEL, jobId),
       resolve: (jobId: string, action: ExplorerConflictAction, applyToAll: boolean): Promise<boolean> =>

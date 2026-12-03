@@ -30,7 +30,7 @@ describe('the copy handlers in ipc-handlers.ts', () => {
   });
 
   it('start never takes a root, an absolute destination or a backend from the window', () => {
-    expect(start).toContain('async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown)');
+    expect(start).toContain('async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown, unreadable: unknown)');
     expect(start).not.toMatch(/localBackend\((?!root\.realRoot)/);
     // a refused gate answers with its error and starts nothing
     expect(start).toContain("if ('error' in root) return root;");
@@ -64,7 +64,9 @@ describe('the preload bridge', () => {
   it('takes File objects and turns them into paths itself, so the window cannot name a path', () => {
     expect(bridge).toContain('start: (surfaceId: string, destRelPath: string, files: File[])');
     expect(bridge).toContain('webUtils.getPathForFile(file)');
-    expect(bridge).toContain('IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths');
+    expect(bridge).toContain('IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths, unreadable');
+    // an item with no path is counted, never dropped from the list without a word
+    expect(bridge).toContain('else unreadable++;');
     expect(bridge).not.toMatch(/start: \([^)]*paths: string\[\]/);
   });
 
@@ -122,10 +124,10 @@ describe('dragging out: main', () => {
     expect(remote).toContain('onCancel: cancel');
     expect(remote).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
     expect(remote).toContain("if (answer.state === 'ready') {");
-    expect(remote).toContain('startLocalDrag(sender, answer.path, icon());');
+    expect(remote).toContain('startLocalDrag(sender, answer.path, dragIcon());');
     // a drag still being held when the fetch ends begins there and then; one let go before it does not
     expect(remote).toContain('waitingDrags.add(key);');
-    expect(remote).toContain('(copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, icon()),');
+    expect(remote).toContain('(copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),');
     expect(start).toContain('for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);'.slice(0,0));
     // a copy that is not ready is not dragged
     expect(remote.indexOf("answer.state === 'ready'")).toBeGreaterThan(remote.indexOf('dragCache.request('));

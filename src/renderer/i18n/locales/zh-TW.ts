@@ -413,6 +413,7 @@ export const zhTW: Translation = {
   'explorer.error.no_root': '此窗格尚未回報工作目錄',
   'explorer.error.remote': '此窗格位於 SSH 工作階段中',
   'explorer.error.ssh-unreachable': '無法透過 SSH 連線到遠端主機',
+  'explorer.error.no_file': '這些項目不是磁碟上的檔案：請拖曳檔案本身，而不是 zip 或附件中顯示的內容',
   'explorer.error.invalid_path': '不允許此路徑',
   'explorer.error.outside_root': '此路徑不在窗格資料夾內',
   'explorer.error.not_found': '找不到資料夾',

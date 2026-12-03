@@ -381,6 +381,7 @@ export const pt: Translation = {
   'explorer.error.no_root': 'Este painel ainda não informou um diretório de trabalho',
   'explorer.error.remote': 'Este painel está em uma sessão SSH',
   'explorer.error.ssh-unreachable': 'Não foi possível alcançar o host remoto via SSH',
+  'explorer.error.no_file': 'Esses itens não são arquivos no disco: arraste o próprio arquivo, não algo exibido dentro de um zip ou anexo',
   'explorer.error.invalid_path': 'Esse caminho não é permitido',
   'explorer.error.outside_root': 'Esse caminho está fora da pasta do painel',
   'explorer.error.not_found': 'Pasta não encontrada',

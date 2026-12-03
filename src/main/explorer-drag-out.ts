@@ -2,22 +2,20 @@
  * explorer-drag-out.ts — dragging an entry OUT of the explorer's tree, to Windows Explorer, the desktop or
  * another app.
  *
- * The operating system drags FILES that exist on this machine, so that is what both kinds of entry become:
+ * The operating system drags files that exist on this machine, and a drag that has left the window is the
+ * OS's: it takes what exists when the drag starts and does not ask for anything later. So both kinds of
+ * entry have to be files here before the drag:
  *
  *  - A Windows or WSL folder's entries already are. The window cancels its own drag and main starts the OS
  *    drag from the path `resolveInRoot` gives (`startLocalDrag`), never from a path the window named.
- *  - An ssh workspace's file is not here. `DragCache` fetches it into a private temp folder, in pieces and
- *    behind the progress bar, and the OS drags that copy. A drag cannot wait for a download, so the fetch
- *    starts earlier — when the pointer rests on the row, or when a drag begins and the copy is not there yet
- *    (that drag is cancelled, the bar shows the fetch, and the next one goes out at once).
+ *  - An ssh workspace's file is not. `DragCache` fetches it into a private temp folder, in pieces and
+ *    behind the progress bar, and hands the copy to whoever was waiting for it: a drag whose button is still
+ *    held starts from the copy the moment it is complete; one that was let go leaves it ready for the next.
  *
- * Why not let the drop pull the file (`DownloadURL`)? The destination has to ask for it, and a drag that
- * leaves the window is the operating system's: it does not ask. Nothing here listens on a port.
- *
- * What is kept: copies live under one root that main owns, one folder per fetch, named from a path-safe
- * form of the remote name. They are bounded (a size for one file, a total, a lifetime) and removed with
- * their window and at quit; a copy older than `ttlMs` is fetched again, so a file that changed on the host
- * is not dragged out as it was.
+ * Copies live under one root that main owns, one folder per fetch, named from a path-safe form of the
+ * remote name. They are bounded (a size for one file, a total, a lifetime), removed with their window and
+ * at quit, and a copy older than the lifetime is fetched again, so a file that changed on the host is not
+ * dragged out as it was. Nothing here listens on a port.
  */
 
 import * as crypto from 'crypto';
@@ -78,10 +76,10 @@ export interface DragCacheOptions {
   now?: () => number;
 }
 
-export const DEFAULT_MAX_FILE_BYTES = 2 * 1024 ** 3;
-export const DEFAULT_MAX_TOTAL_BYTES = 4 * 1024 ** 3;
-export const DEFAULT_TTL_MS = 5 * 60 * 1000;
-export const DEFAULT_CONCURRENCY = 2;
+const DEFAULT_MAX_FILE_BYTES = 2 * 1024 ** 3;
+const DEFAULT_MAX_TOTAL_BYTES = 4 * 1024 ** 3;
+const DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_CONCURRENCY = 2;
 /** A leftover folder from a run that was killed is removed at the next start once it is this old. */
 export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 

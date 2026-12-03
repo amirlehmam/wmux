@@ -133,9 +133,10 @@ shows that the ssh explorer's scripts would give the same entries, text and refu
 
 ## Dropping files into a WSL folder
 
-Files and folders dragged onto the explorer are copied into the folder under the cursor. For a WSL folder that is
-done through the Windows file system over the share, like the explorer's own listing; see "Dropping files into the
-explorer" in `remote-workspace-views.md` for the conflict rules and what is copied.
+Files and folders dragged onto the explorer are copied into the folder under the cursor, and entries can be dragged
+back out to Windows Explorer or the desktop. For a WSL folder both go through the Windows file system over the
+share, like the explorer's own listing, from the entry's `\\wsl.localhost\<distro>\…` path; see "Dropping files into
+the explorer" in `remote-workspace-views.md` for the conflict rules and what is copied.
 
 ## What wmux accepts
 

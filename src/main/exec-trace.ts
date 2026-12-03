@@ -144,6 +144,14 @@ export interface TransferTrace {
   dir: 'in' | 'out';
   /** The items the user dropped (a folder is one), as they reached main. */
   sources: number;
+  /** Dropped items that had no path on disk (Windows made them up for the drop) and were not copied. */
+  nopath: number;
+  /** How many of them were folders, and how many were named `*.zip`, and how many were both. */
+  srcDirs: number;
+  srcZips: number;
+  srcZipDirs: number;
+  /** Sources in the system temp folder or an archiver's extraction folder: dragged out of an archive's window. */
+  srcTemp: number;
   /** Folders and files found under them. */
   dirs: number;
   files: number;
@@ -156,15 +164,15 @@ export interface TransferTrace {
 
 /**
  * One line when a copy ends. Counts only, like every other line here: no path, no name. It answers the
- * question "what did the copy actually receive?" — a `.zip` dropped as one source is `sources=1 files=1`,
- * and a count of files that does not match what was dropped says the items were already unpacked before
- * they reached wmux.
+ * question "what did the copy actually receive?" — a `.zip` dropped as one source is `sources=1 srczips=1
+ * srcdirs=0 files=1`; a zip-named source that is a folder (`srczipdirs`), or a count of files that does not
+ * match what was dropped, says the items were already unpacked before they reached wmux.
  */
 export function traceTransfer(t: TransferTrace): void {
   if (!enabled) return;
   const ms = Math.max(0, Math.round(t.ms));
   sink(
-    `ssh-trace op=transfer dir=${t.dir} sources=${t.sources} dirs=${t.dirs} files=${t.files} bytes=${t.bytes} skipped=${t.skipped} failed=${t.failed} state=${t.state} ms=${ms}`,
-    { op: 'transfer', dir: t.dir, sources: t.sources, dirs: t.dirs, files: t.files, bytes: t.bytes, skipped: t.skipped, failed: t.failed, state: t.state, ms },
+    `ssh-trace op=transfer dir=${t.dir} sources=${t.sources} nopath=${t.nopath} srcdirs=${t.srcDirs} srczips=${t.srcZips} srczipdirs=${t.srcZipDirs} srctemp=${t.srcTemp} dirs=${t.dirs} files=${t.files} bytes=${t.bytes} skipped=${t.skipped} failed=${t.failed} state=${t.state} ms=${ms}`,
+    { op: 'transfer', dir: t.dir, sources: t.sources, nopath: t.nopath, srcdirs: t.srcDirs, srczips: t.srcZips, srczipdirs: t.srcZipDirs, srctemp: t.srcTemp, dirs: t.dirs, files: t.files, bytes: t.bytes, skipped: t.skipped, failed: t.failed, state: t.state, ms },
   );
 }

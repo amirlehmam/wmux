@@ -1670,6 +1670,12 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     },
   );
 
+  // Copies of ssh files made so that they can be dragged out (explorer-drag-out.ts).
+  const dragCache = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
+  dragCache.sweepStale();
+  app.once('will-quit', () => dragCache.dispose());
+  const dragIcon = (): Electron.NativeImage | undefined => getAppIcon()?.resize({ width: 32, height: 32 });
+
   // Files dropped on the explorer, copied into the folder it shows (explorer-transfer.ts). The
   // window names a surface, a RELATIVE destination folder and the dropped files' paths (which only
   // the preload could read off real File objects); main picks the root or the ssh target itself,
@@ -1677,7 +1683,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   const transferOwners = new WeakSet<Electron.WebContents>();
   ipcMain.handle(
     IPC_CHANNELS.EXPLORER_TRANSFER_START,
-    async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown) => {
+    async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown, unreadable: unknown) => {
       const sender = event.sender;
       const target = await remoteTargetFor(surfaceId, sender);
       let backend: TransferBackend;
@@ -1701,6 +1707,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         surfaceId: surfaceId as string,
         destRelPath: typeof destRelPath === 'string' ? destRelPath : '',
         sources: paths,
+        unreadable: typeof unreadable === 'number' && Number.isSafeInteger(unreadable) && unreadable > 0 ? unreadable : 0,
         backend,
         send: (progress) => {
           if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
@@ -1717,11 +1724,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
 
   // Dragging an entry out of the tree (explorer-drag-out.ts). The OS drags files that exist here: a Windows
   // or WSL entry is dragged from its own path, which comes from the jail and never from the window; an ssh
-  // file is first fetched into a private temp copy, behind the bar, and the drag that finds it ready goes
-  // out from that copy.
-  const dragCache = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
-  dragCache.sweepStale();
-  app.once('will-quit', () => dragCache.dispose());
+  // file is first fetched into a private temp copy, behind the bar, and the drag starts from the copy.
   // Drags that are waiting for their file: the user pressed, moved, and is still holding. When the fetch ends the
   // drag begins there and then; let go first and the copy just waits for the next drag.
   const waitingDrags = new Set<string>();
@@ -1738,7 +1741,6 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         if (!Array.isArray(segments) || segments.length === 0) return;
         // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
         const key = `${sender.id}\0${remoteFilePath(target, segments)}`;
-        const icon = (): Electron.NativeImage | undefined => getAppIcon()?.resize({ width: 32, height: 32 });
         waitingDrags.add(key);
         const answer = dragCache.request(
           key,
@@ -1758,18 +1760,18 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
             onCancel: cancel,
           }),
           // The fetch ended well: begin the drag now if the user is still holding for it.
-          (copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, icon()),
+          (copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),
         );
         if (answer.state === 'ready') {
           waitingDrags.delete(key);
-          startLocalDrag(sender, answer.path, icon());
+          startLocalDrag(sender, answer.path, dragIcon());
         }
         return;
       }
       // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
       const resolved = await resolveExplorerPath(surfaceId, relPath, sender, 'any');
       if ('error' in resolved) return;
-      startLocalDrag(sender, resolved.abs, getAppIcon()?.resize({ width: 32, height: 32 }));
+      startLocalDrag(sender, resolved.abs, dragIcon());
     } catch (err) {
       console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
     }

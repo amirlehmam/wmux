@@ -355,6 +355,7 @@ export const hi: Translation = {
   'explorer.error.no_root': 'इस पैन ने अभी तक कार्यशील डायरेक्टरी नहीं बताई है',
   'explorer.error.remote': 'यह पैन SSH सत्र में है',
   'explorer.error.ssh-unreachable': 'SSH के माध्यम से दूरस्थ होस्ट तक नहीं पहुँचा जा सका',
+  'explorer.error.no_file': 'ये आइटम डिस्क पर फ़ाइलें नहीं हैं: फ़ाइल को ही खींचें, zip या अटैचमेंट के अंदर दिखने वाली चीज़ को नहीं',
   'explorer.error.invalid_path': 'वह पथ अनुमत नहीं है',
   'explorer.error.outside_root': 'वह पथ पैन के फ़ोल्डर के बाहर है',
   'explorer.error.not_found': 'फ़ोल्डर नहीं मिला',

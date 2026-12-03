@@ -344,6 +344,7 @@ export const de: Translation = {
   'explorer.error.no_root': 'Dieses Panel hat noch kein Arbeitsverzeichnis gemeldet',
   'explorer.error.remote': 'Dieses Panel befindet sich in einer SSH-Sitzung',
   'explorer.error.ssh-unreachable': 'Der Remote-Host ist über SSH nicht erreichbar',
+  'explorer.error.no_file': 'Diese Elemente sind keine Dateien auf dem Datenträger: ziehen Sie die Datei selbst, nicht etwas aus einem Zip oder Anhang',
   'explorer.error.invalid_path': 'Dieser Pfad ist nicht zulässig',
   'explorer.error.outside_root': 'Dieser Pfad liegt außerhalb des Panel-Ordners',
   'explorer.error.not_found': 'Ordner nicht gefunden',

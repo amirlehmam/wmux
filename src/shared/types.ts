@@ -398,6 +398,7 @@ export type ExplorerErrorCode =
   | 'conflict'        // changed on disk since it was read; the save was REFUSED, not merged
   | 'write_failed'
   // ─── Remote (ssh) explorer ───────────────────────────────────────────
+  | 'no_file'         // dropped items that are not files on disk (the contents of an opened zip, an attachment)
   | 'ssh-unreachable'; // the workspace's remote host could not be reached over ssh; nothing local is shown instead
 
 /** `error` stays English for main-process callers; `code` is what the renderer

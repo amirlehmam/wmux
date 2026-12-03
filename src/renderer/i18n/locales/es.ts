@@ -345,6 +345,7 @@ export const es: Translation = {
   'explorer.error.no_root': 'Este panel aún no ha informado de un directorio de trabajo',
   'explorer.error.remote': 'Este panel está dentro de una sesión SSH',
   'explorer.error.ssh-unreachable': 'No se pudo conectar con el host remoto por SSH',
+  'explorer.error.no_file': 'Esos elementos no son archivos en disco: arrastra el archivo en sí, no algo mostrado dentro de un zip o un adjunto',
   'explorer.error.invalid_path': 'Esa ruta no está permitida',
   'explorer.error.outside_root': 'Esa ruta está fuera de la carpeta del panel',
   'explorer.error.not_found': 'Carpeta no encontrada',

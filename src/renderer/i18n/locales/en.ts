@@ -498,6 +498,7 @@ export const en = {
   'explorer.error.no_root': 'This pane has not reported a working directory yet',
   'explorer.error.remote': 'This pane is inside an SSH session',
   'explorer.error.ssh-unreachable': 'Could not reach the remote host over SSH',
+  'explorer.error.no_file': 'Those items are not files on disk: drag the file itself, not something shown inside a zip or an attachment',
   'explorer.error.invalid_path': 'That path is not allowed',
   'explorer.error.outside_root': 'That path is outside the pane folder',
   'explorer.error.not_found': 'Folder not found',

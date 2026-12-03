@@ -26,6 +26,7 @@
 
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -134,6 +135,13 @@ interface Job {
   onCancel?: () => void;
   /** For the trace line: what was dropped and found, and when the job began. */
   sources: number;
+  /** Dropped items that had no path (see `StartTransferArgs.unreadable`). */
+  unreadable: number;
+  srcDirs: number;
+  srcZips: number;
+  srcZipDirs: number;
+  /** Sources that sit in the system's temp folder or in an archiver's extraction folder. */
+  srcTemp: number;
   dirs: number;
   startedAt: number;
 }
@@ -188,11 +196,28 @@ function setState(job: Job, state: ExplorerTransferState): void {
   emit(job, true);
 }
 
+/**
+ * Is this dropped path somewhere an archive was unpacked to for the drop? Windows' own zip folder unpacks to
+ * `%TEMP%\\Temp1_<name>.zip`, 7-Zip to `%TEMP%\\7zE<hex>`, WinRAR to `%TEMP%\\Rar$…`; a file dragged out of
+ * a zip's window is a file in one of those, not the archive. Only a trace field: the copy is the same.
+ */
+export function isExtractionTemp(source: string, tmp: string = os.tmpdir()): boolean {
+  const norm = (p: string): string => path.resolve(p).toLowerCase();
+  const inTmp = norm(source).startsWith(norm(tmp) + path.sep);
+  const named = /(^|[\\/])(Temp\d+_[^\\/]*|7zE[0-9A-Fa-f]+|Rar\$[^\\/]*)([\\/]|$)/.test(source);
+  return inTmp || named;
+}
+
 /** The one line a finished job leaves in the trace (numbers only; see `traceTransfer`). */
 function traceJob(job: Job): void {
   traceTransfer({
     dir: job.direction,
     sources: job.sources,
+    nopath: job.unreadable,
+    srcDirs: job.srcDirs,
+    srcZips: job.srcZips,
+    srcZipDirs: job.srcZipDirs,
+    srcTemp: job.srcTemp,
     dirs: job.dirs,
     files: job.filesTotal,
     bytes: job.bytesTotal,
@@ -417,6 +442,13 @@ async function runJob(job: Job, sources: string[], rootListing: Map<string, Exis
     for (const source of sources) {
       const node = await scanSource(job, source, path.basename(source));
       if (node) plan.push(node);
+      // What the user's drop was made of, for the trace: a folder named *.zip is the thing to look for.
+      const isZip = path.extname(source).toLowerCase() === '.zip';
+      const isDir = node?.kind === 'dir';
+      if (isDir) job.srcDirs++;
+      if (isZip) job.srcZips++;
+      if (isZip && isDir) job.srcZipDirs++;
+      if (isExtractionTemp(source)) job.srcTemp++;
     }
     throwIfCancelled(job);
     setState(job, 'running');
@@ -452,11 +484,14 @@ export interface StartTransferArgs {
   surfaceId: string;
   destRelPath: string;
   sources: unknown;
+  /** Dropped items the window could not turn into a path: not files on disk, so never copied, but counted. */
+  unreadable?: number;
   backend: TransferBackend;
   send: (progress: ExplorerTransferProgress) => void;
 }
 
 const invalid = (): ExplorerListError => ({ error: 'Invalid path', code: 'invalid_path' });
+const noPath = (): ExplorerListError => ({ error: 'The dropped items are not files on disk', code: 'no_file' });
 
 /**
  * Check the drop and the destination, then copy in the background. The reply is the job id, or the
@@ -464,6 +499,8 @@ const invalid = (): ExplorerListError => ({ error: 'Invalid path', code: 'invali
  */
 export async function startTransfer(args: StartTransferArgs): Promise<ExplorerTransferStart> {
   const { sources } = args;
+  // Nothing on disk to copy and something dropped: say why, instead of the silence of an empty list.
+  if (Array.isArray(sources) && sources.length === 0 && (args.unreadable ?? 0) > 0) return noPath();
   if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_DROPPED_SOURCES) return invalid();
   if (typeof args.destRelPath !== 'string') return invalid();
   const paths: string[] = [];
@@ -488,11 +525,16 @@ export async function startTransfer(args: StartTransferArgs): Promise<ExplorerTr
     bytesTotal: 0,
     filesDone: 0,
     filesTotal: 0,
-    skipped: 0,
+    skipped: args.unreadable ?? 0,
     failed: 0,
     current: '',
     lastSent: 0,
+    unreadable: args.unreadable ?? 0,
     sources: paths.length,
+    srcDirs: 0,
+    srcZips: 0,
+    srcZipDirs: 0,
+    srcTemp: 0,
     dirs: 0,
     startedAt: Date.now(),
   };
@@ -594,6 +636,11 @@ export function startOutboundJob(args: {
     onCancel: args.onCancel,
     purpose: args.purpose ?? 'drag',
     sources: 1,
+    unreadable: 0,
+    srcDirs: 0,
+    srcZips: 0,
+    srcZipDirs: 0,
+    srcTemp: 0,
     dirs: 0,
     startedAt: Date.now(),
   };

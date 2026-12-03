@@ -355,6 +355,7 @@ export const pl: Translation = {
   'explorer.error.no_root': 'Ten panel nie zgłosił jeszcze katalogu roboczego',
   'explorer.error.remote': 'Ten panel działa w sesji SSH',
   'explorer.error.ssh-unreachable': 'Nie można połączyć się ze zdalnym hostem przez SSH',
+  'explorer.error.no_file': 'Te elementy nie są plikami na dysku: przeciągnij sam plik, a nie coś z wnętrza zip lub załącznika',
   'explorer.error.invalid_path': 'Ta ścieżka jest niedozwolona',
   'explorer.error.outside_root': 'Ta ścieżka jest poza folderem panelu',
   'explorer.error.not_found': 'Nie znaleziono folderu',

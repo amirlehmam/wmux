@@ -112,9 +112,23 @@ and stop, to the console and `%APPDATA%\wmux\logs\main.log`:
 
 `loc=ssh|wsl` is where the call ran, `prio=fg|bg` who asked, `wait` the ms queued behind the cap, `via=worker|spawn`
 which way it travelled (only where a worker is in play) and `cold=1` that it had to start, or wait for the
-start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `upload`, `create`, `rename`, `delete`,
+start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `upload`, `download`, `transfer`, `create`, `rename`, `delete`,
 `git:batch`, `git:fingerprint`, `git:<subcommand>`). A worker start's `reason` is `first`, `click`, `warm` or
 `restart`; a stop's is `idle`, `timeout`, `protocol`, `clear`, `quit`, `exit` or `closed-by-peer`.
+
+A copy into or out of the explorer also writes one `op=transfer` line when it ends, with counts only:
+
+    ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=412
+
+`sources` is what the user dropped (a folder is one), `nopath` the dropped items that were not files on disk (Windows
+makes those up for the contents of an opened zip or an attachment; they are skipped, and a drop of nothing else says
+so in the bar), `srcdirs`/`srczips`/`srczipdirs` how many sources were folders, were named `*.zip`, or were folders
+named `*.zip`, and `srctemp` how many sat in the system temp folder or an archiver's extraction folder (Windows'
+own zip folder unpacks to `%TEMP%\Temp1_<name>.zip`, 7-Zip to `7zE…`, WinRAR to `Rar$…`: what a file dragged out of
+an archive's window looks like); `dirs`/`files`/`bytes` what was found under them. It answers "what did the copy actually receive?":
+a `.zip` dropped from a normal folder is `sources=1 srczips=1 srctemp=0 files=1`; `srctemp>0`, or `srczipdirs>0`, or
+a count of files far above what was dropped, means the items were unpacked by Windows or an archiver before they
+reached wmux, and wmux copies them as they arrived (it never unpacks an archive itself).
 
 A line never holds a path, file name, content, host or distro name, argument vector or stderr, so it can
 be pasted into an issue.
@@ -158,6 +172,11 @@ Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the
   for all conflicts". A dropped folder merges into a folder of the same name; only files inside it can clash. The
   answer is accepted only while the job is waiting for one, and only from the window that started it. A name that
   appears between the check and the write is caught again at the last step and asked about the same way.
+- **A Cancel stops after the file in flight, and never undoes what is already copied.** The file being written leaves
+  no trace (its temp file is removed), but the files and folders a cancelled drop had finished stay where they are:
+  cancelling a large folder leaves a partial copy of it. There is no rollback.
+- **Where a drop lands is the folder under the cursor,** which the tree highlights while you drag (a file row means the
+  folder holding it), not the row that is selected; anywhere else in the panel it is the root.
 - **What is copied.** Regular files and folders. Links, junctions and anything else are skipped and counted, and a
   dropped folder is walked without crossing a link. One file failing does not end the batch; an unreachable host
   does. The copy keeps a file's modified time on Windows and WSL folders.
@@ -166,8 +185,8 @@ Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the
   remote jail walk for an ssh workspace. The window sends `File` objects, not paths: only the preload can turn one
   into a path.
 - **Windows and WSL folders** are written through the file system (the WSL share for a WSL folder): a hidden temp
-  file next to the target, then a rename, so a reader never sees half a file and a cancel leaves nothing behind. A
-  WSL folder starts its git polls' back-off over afterwards, as a save does.
+  file next to the target, then a rename, so a reader never sees half a file. A WSL folder starts its git polls'
+  back-off over afterwards, as a save does.
 - **ssh workspaces** send the file in 1 MiB chunks to a hidden `.wmux-upload.<id>` file in the destination folder
   and finish it with a rename (without Replace, a hard link that fails when the name exists). Each chunk is one
   `write` request, so it goes through the gate and is never re-run on a guess: when an answer is lost the temp file's size says
@@ -202,8 +221,9 @@ drags files that exist on this machine, so both kinds of entry become one:
 Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),
 every further chunk one more, a folder made for a dropped folder one. Dragging a file out costs one spawn to size it and one per 1 MiB piece.
 
-Not verified without Windows: dragging from a real Windows Explorer window, copying across a real WSL share, and the
-throughput of the chunk requests over a real `wsl.exe -> ssh` chain.
+Throughput: every request is a round trip through `wsl.exe` and ssh, so a copy runs at about the size of one
+request per round trip: measured at roughly 2 MiB/s for uploads on one machine (about 0.4–0.6 s per 1 MiB chunk,
+against 30–100 ms for a listing). A copy into a WSL folder goes through the file share and does not pay that.
 
 ## What the argv validation is not
 

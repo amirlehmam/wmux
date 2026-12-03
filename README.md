@@ -196,6 +196,7 @@ For containers and remote machines, see the [devcontainer guide](docs/DEVCONTAIN
 | [Configuration](docs/config.md) | `~/.wmux/config.toml`, themes, key remaps and file uploads |
 | [Workspace manifests](docs/workspace-manifest.md) | Project layouts, startup commands and dependencies |
 | [WSL file explorer](docs/wsl-explorer.md) | Directory reporting and files across Windows and WSL |
+| [Remote workspace views](docs/remote-workspace-views.md) | The explorer, Git view and Diff tab on an ssh host or a WSL folder, and copying files in and out |
 | [Devcontainers](docs/DEVCONTAINER.md) | Connecting container shells to the desktop app |
 | [OpenCode integration](docs/opencode-plugin.md) | Plugin behavior, compatibility and troubleshooting |
 | [Codex session restore](docs/codex-session-restore.md) | Resuming the right conversation in each tab |
