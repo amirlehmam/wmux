@@ -453,9 +453,9 @@ export interface ExplorerTransferProgress {
   /** Why the job failed as a whole, or the first reason a file failed. */
   error?: ExplorerErrorCode;
   /**
-   * For a file fetched to be dragged out, how it ended: `dragged` when the drag it was fetched for had
-   * started by itself (the user was still holding), `ready` when the user had let go first and has to drag
-   * it again.
+   * How a file going out ended well: `dragged` when the drag it was fetched for started by itself (the
+   * button was still held), `ready` when the button was let go first and it has to be dragged again, `saved`
+   * when Download to… wrote it to the folder the user chose.
    */
   outcome?: 'dragged' | 'ready' | 'saved';
   /** What a file going out is for: a `drag` it is being fetched for, or a `save` the user asked for. */

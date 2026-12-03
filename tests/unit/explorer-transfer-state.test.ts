@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  canDragOut, carriesFiles, dragFileName, dropTargetFor, formatBytes, isSettled, progressFraction, refusedView, transferErrorKey, upsertJob,
+  canDragOut, carriesFiles, dropTargetFor, formatBytes, isSettled, progressFraction, refusedView, transferErrorKey, upsertJob,
 } from '../../src/renderer/components/Explorer/explorer-transfer-state';
+import { dragFileName } from '../../src/shared/drag-file-name';
 import type { ExplorerRow } from '../../src/renderer/components/Explorer/explorer-state';
 import type { ExplorerTransferProgress } from '../../src/shared/types';
 import { en } from '../../src/renderer/i18n/locales/en';
@@ -151,6 +152,18 @@ describe('dragFileName', () => {
   it('drops a trailing dot or space, and never answers an empty or dot name', () => {
     expect(dragFileName('name. .')).toBe('name');
     for (const bad of ['', '.', '..', ' ', '...']) expect(dragFileName(bad), JSON.stringify(bad)).toBe('download');
+  });
+
+  it('never names a Windows device: a remote nul, con.txt or COM1.log becomes a file', () => {
+    expect(dragFileName('nul')).toBe('_nul');
+    expect(dragFileName('NUL.txt')).toBe('_NUL.txt');
+    expect(dragFileName('con.tar.gz')).toBe('_con.tar.gz');
+    expect(dragFileName('COM1.log')).toBe('_COM1.log');
+    expect(dragFileName('lpt9')).toBe('_lpt9');
+    expect(dragFileName('aux .txt')).toBe('_aux .txt');
+    expect(dragFileName('nul.')).toBe('_nul');
+    // only the whole stem: these are ordinary names
+    for (const ok of ['null', 'console.log', 'com10', 'auxiliary.txt', 'my-con.txt']) expect(dragFileName(ok), ok).toBe(ok);
   });
 
   it('cuts a very long name', () => {

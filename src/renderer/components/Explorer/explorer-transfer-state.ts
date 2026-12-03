@@ -10,7 +10,6 @@ import type {
 import type { TranslationKey } from '../../i18n';
 import type { ExplorerRow } from './explorer-state';
 import { explorerErrorKey } from './explorer-errors';
-export { dragFileName } from '../../../shared/drag-file-name';
 
 /**
  * Is this drag carrying files from outside the window? Dragging a tab or a
