@@ -54,13 +54,17 @@ _wmux_report() {
     # Devcontainer transport (issue #19): a shell inside a Linux container can
     # reach neither the Windows named pipe nor a Windows runtime, so the native
     # route below is a no-op there and the pane never reports anything. When
-    # WMUX_REMOTE is set, relay the same V1 line through `wmux raw-v1` instead —
-    # the `wmux` shim resolves to `node "$WMUX_CLI"`, which already speaks TCP to
-    # a `wmux bridge` (issue #78). No protocol is duplicated here.
+    # WMUX_REMOTE is set, or WMUX_PIPE names a Unix socket (a `wmux bridge --unix`
+    # socket mounted into the container), relay the same V1 line through
+    # `wmux raw-v1` instead — the `wmux` shim resolves to `node "$WMUX_CLI"`,
+    # which already speaks TCP to a `wmux bridge` (issue #78) and connects to a
+    # Unix socket named by WMUX_PIPE. No protocol is duplicated here. The socket
+    # test keeps a Windows host, whose WMUX_PIPE is a named pipe, on the native
+    # route below.
     #
     # Fire-and-forget: backgrounded with output discarded, so a slow or absent
     # bridge delays no prompt and fails no command.
-    if [ -n "${WMUX_REMOTE}" ] && command -v wmux &>/dev/null; then
+    if { [ -n "${WMUX_REMOTE}" ] || [ -S "${WMUX_PIPE-}" ]; } && command -v wmux &>/dev/null; then
         ( wmux raw-v1 "$msg" >/dev/null 2>&1 & )
         return
     fi
