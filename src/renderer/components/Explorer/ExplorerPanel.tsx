@@ -441,7 +441,13 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
     canDrag: (row: ExplorerRow) => canDragOut(row, rootRemote),
     onDragStart: (row: ExplorerRow, e: React.DragEvent) => {
       const drag = window.wmux?.explorer?.drag;
-      if (!drag) { e.preventDefault(); return; }
+      if (!drag) {
+        // A preload built before this existed (`npm run dev` does not rebuild main or preload): say so
+        // rather than leave a drag that silently does nothing.
+        console.warn('[explorer] dragging out needs a current preload: run `npm run build:main` and restart');
+        e.preventDefault();
+        return;
+      }
       if (!rootRemote) {
         e.preventDefault();
         drag.start(surfaceId, row.relPath);
