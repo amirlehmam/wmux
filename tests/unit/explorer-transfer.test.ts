@@ -26,7 +26,7 @@ class MemoryBackend implements TransferBackend {
   puts: Array<{ dirRel: string; name: string; replace: boolean; src: string }> = [];
   made: string[] = [];
   changedCalls = 0;
-  allowed = (name: string): boolean => !name.includes('?');
+  allowed = (name: string): boolean => !name.includes('#');
   /** Decides how a put goes; the default copies. */
   onPut: (options: PutOptions) => Promise<PutResult> | PutResult = async (options) => {
     options.onBytes(fs.statSync(options.srcPath).size);
@@ -251,7 +251,7 @@ describe('the copy engine', () => {
     });
 
     it('skips a name the destination cannot hold, copies the rest, and says why', async () => {
-      jobIdOf(await begin([file('bad?.txt'), file('ok.txt')]));
+      jobIdOf(await begin([file('bad#.txt'), file('ok.txt')]));
       const last = await settled;
       expect(backend.puts.map((p) => p.name)).toEqual(['ok.txt']);
       expect(last).toMatchObject({ state: 'done', failed: 1, error: 'invalid_path' });
