@@ -1670,10 +1670,18 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     },
   );
 
-  // Copies of ssh files made so that they can be dragged out (explorer-drag-out.ts).
-  const dragCache = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
-  dragCache.sweepStale();
-  app.once('will-quit', () => dragCache.dispose());
+  // Copies of ssh files made so that they can be dragged out (explorer-drag-out.ts). Made on the first drag
+  // of an ssh file, not here: registering the handlers must not touch the disk or need more of `app`.
+  let dragCacheInstance: DragCache | undefined;
+  const dragCache = (): DragCache => {
+    if (!dragCacheInstance) {
+      const created = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
+      created.sweepStale();
+      app.once('will-quit', () => created.dispose());
+      dragCacheInstance = created;
+    }
+    return dragCacheInstance;
+  };
   const dragIcon = (): Electron.NativeImage | undefined => getAppIcon()?.resize({ width: 32, height: 32 });
 
   // Files dropped on the explorer, copied into the folder it shows (explorer-transfer.ts). The
@@ -1699,7 +1707,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         // Nobody is left to answer a conflict or to see the result: stop what this window started.
         sender.once('destroyed', () => {
           cancelTransfersOf(sender.id);
-          dragCache.forgetOwner(sender.id);
+          dragCacheInstance?.forgetOwner(sender.id);
         });
       }
       return startTransfer({
@@ -1742,7 +1750,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
         const key = `${sender.id}\0${remoteFilePath(target, segments)}`;
         waitingDrags.add(key);
-        const answer = dragCache.request(
+        const answer = dragCache().request(
           key,
           sender.id,
           {

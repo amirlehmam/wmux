@@ -130,14 +130,26 @@ describe('dragging out: main', () => {
     expect(remote).toContain('(copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),');
     expect(start).toContain('for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);'.slice(0,0));
     // a copy that is not ready is not dragged
-    expect(remote.indexOf("answer.state === 'ready'")).toBeGreaterThan(remote.indexOf('dragCache.request('));
+    expect(remote.indexOf("answer.state === 'ready'")).toBeGreaterThan(remote.indexOf('dragCache().request('));
   });
 
   it('the copies live in a folder of main\'s own and go with the window and at quit', () => {
     expect(handlers).toContain("new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') })");
-    expect(handlers).toContain('dragCache.sweepStale();');
-    expect(handlers).toContain("app.once('will-quit', () => dragCache.dispose());");
-    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('dragCache.forgetOwner(sender.id)');
+    expect(handlers).toContain('created.sweepStale();');
+    expect(handlers).toContain("app.once('will-quit', () => created.dispose());");
+    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('dragCacheInstance?.forgetOwner(sender.id)');
+  });
+
+  it('makes the cache on the first ssh drag, never while the handlers are registered', () => {
+    // Registration runs in every test that loads ipc-handlers with a mocked `app`; touching `app.once` or the
+    // disk there broke those suites. Everything about the cache must sit inside the lazy getter.
+    const getter = handlers.slice(handlers.indexOf('const dragCache = (): DragCache => {'));
+    const body = getter.slice(0, getter.indexOf('\n  };\n'));
+    expect(body).toContain('if (!dragCacheInstance) {');
+    for (const call of ['new DragCache(', 'created.sweepStale()', "app.once('will-quit'"]) {
+      expect(body, call).toContain(call);
+      expect(handlers.split(call).length - 1, call).toBe(1);
+    }
   });
 });
 
