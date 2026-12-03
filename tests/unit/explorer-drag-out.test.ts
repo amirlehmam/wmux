@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { rawFs } from '../../src/main/raw-fs';
 import {
   DragCache,
   FETCH_CHUNK_BYTES,
@@ -368,6 +369,40 @@ describe('the cache that makes an ssh file draggable', () => {
   it('sweeps nothing, and does not mind, when there is no root yet', () => {
     fs.rmSync(root, { recursive: true });
     expect(() => cache().sweepStale()).not.toThrow();
+  });
+
+  it('survives a copy that cannot be removed right now, and says so without a path', async () => {
+    const c = cache();
+    c.request('k', 1, source(Buffer.from('x')), jobs().start);
+    await ready(c, 'k');
+    const failing = vi.spyOn(rawFs, 'rmSync').mockImplementation(() => {
+      throw Object.assign(new Error('ENOTEMPTY, Directory not empty: C:\\Users\\someone\\secret'), { code: 'ENOTEMPTY' });
+    });
+    expect(() => c.forgetOwner(1)).not.toThrow();
+    expect(failing).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ recursive: true, maxRetries: 5 }));
+    expect(c.peek('k')).toBeUndefined();
+    expect(String(vi.mocked(console.error).mock.calls.at(-1)?.[1])).toBe('ENOTEMPTY');
+    failing.mockRestore();
+  });
+
+  it('closes the file before it removes the folder, so a failed fetch can be removed on Windows too', async () => {
+    const c = cache();
+    const order: string[] = [];
+    const realRm = rawFs.rmSync;
+    const rm = vi.spyOn(rawFs, 'rmSync').mockImplementation(((...args: Parameters<typeof realRm>) => { order.push('rm'); return realRm(...args); }) as typeof realRm);
+    const realOpen = rawFs.promises.open;
+    const open = vi.spyOn(rawFs.promises, 'open').mockImplementation((async (...args: Parameters<typeof realOpen>) => {
+      const handle = await realOpen(...args);
+      const close = handle.close.bind(handle);
+      handle.close = async () => { order.push('close'); return close(); };
+      return handle;
+    }) as typeof realOpen);
+    c.request('k', 1, source(Buffer.alloc(100), { read: async () => Buffer.alloc(10) }), jobs().start);
+    await c.settled('k');
+    expect(order.indexOf('close')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('close')).toBeLessThan(order.indexOf('rm'));
+    rm.mockRestore();
+    open.mockRestore();
   });
 
   it("listens on no port: nothing but this machine's own files is dragged", () => {

@@ -19,7 +19,7 @@
  */
 
 import * as crypto from 'crypto';
-import * as fs from 'fs';
+import { rawFs as fs, type FileHandle } from './raw-fs';
 import * as path from 'path';
 import type { ExplorerErrorCode, ExplorerListError } from '../shared/types';
 import { dragFileName } from '../shared/drag-file-name';
@@ -155,9 +155,11 @@ export class DragCache {
       abort: new AbortController(),
     };
     this.entries.set(key, entry);
-    const running: Promise<void> = this.fetch(entry, source, startJob, onReady).finally(() => {
-      if (this.fetches.get(key) === running) this.fetches.delete(key);
-    });
+    const running: Promise<void> = this.fetch(entry, source, startJob, onReady)
+      .catch((err) => console.error('[explorer-drag] fetch ended badly:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error'))
+      .finally(() => {
+        if (this.fetches.get(key) === running) this.fetches.delete(key);
+      });
     this.fetches.set(key, running);
     return { state: 'fetching' };
   }
@@ -207,7 +209,14 @@ export class DragCache {
   private remove(entry: Entry): void {
     entry.abort.abort();
     this.entries.delete(entry.key);
-    if (entry.dir) fs.rmSync(entry.dir, { recursive: true, force: true });
+    if (!entry.dir) return;
+    try {
+      // Retries, because Windows refuses to delete a file something still has open for a moment.
+      fs.rmSync(entry.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch (err) {
+      // A copy that could not be removed now is swept at the next start; it must not fail the caller.
+      console.error('[explorer-drag] could not remove a copy:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
+    }
   }
 
   /** Make room for `needed` more bytes by removing the ready copies used longest ago. */
@@ -244,7 +253,7 @@ export class DragCache {
   ): Promise<void> {
     await this.acquire();
     let job: FetchProgress | undefined;
-    let handle: fs.promises.FileHandle | undefined;
+    let handle: FileHandle | undefined;
     try {
       if (entry.abort.signal.aborted) return;
       const info = await source.stat();
@@ -298,6 +307,9 @@ export class DragCache {
       const cancelled = entry.abort.signal.aborted || (err as Error).message === 'cancelled';
       job?.finish(cancelled ? 'cancelled' : code ?? 'read_failed');
       if (!cancelled && !code) console.error('[explorer-drag] fetch failed:', err instanceof Error ? err.message : err);
+      // The file must be closed before its folder can go (Windows cannot delete an open file).
+      await handle?.close().catch(() => undefined);
+      handle = undefined;
       // A failed or cancelled fetch leaves nothing a drag could pick up, and the next try starts clean.
       if (this.entries.get(entry.key) === entry) this.remove(entry);
     } finally {

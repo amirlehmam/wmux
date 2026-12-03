@@ -9,7 +9,7 @@
  */
 
 import * as crypto from 'crypto';
-import * as fs from 'fs';
+import { rawFs as fs, type FileHandle } from './raw-fs';
 import * as path from 'path';
 import type { ExplorerErrorCode } from '../shared/types';
 import { dragFileName } from '../shared/drag-file-name';
@@ -36,7 +36,7 @@ export async function downloadToFolder(args: DownloadArgs): Promise<void> {
   }
   const job = args.startJob(info.name, info.size);
   const temp = path.join(destDir, `.wmux-download.${crypto.randomBytes(8).toString('hex')}`);
-  let handle: fs.promises.FileHandle | undefined;
+  let handle: FileHandle | undefined;
   const discard = (): Promise<void> => fs.promises.rm(temp, { force: true }).catch(() => undefined);
   try {
     if (!(await fs.promises.stat(destDir)).isDirectory()) throw Object.assign(new Error('not a folder'), { code: 'not_a_directory' });

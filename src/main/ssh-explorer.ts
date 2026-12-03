@@ -38,7 +38,7 @@
  */
 
 import * as crypto from 'crypto';
-import * as fs from 'fs';
+import { rawFs as fs, type FileHandle } from './raw-fs';
 import { remoteRelSegments } from './ssh-path';
 import {
   isWslRouteUnreachable,
@@ -648,7 +648,7 @@ export async function remoteUploadFile(
     exec(target, script, [target.path, dir, ...args], kind, deps, input ? { input } : {});
   const cleanUp = async (): Promise<void> => { await run(UPLOAD_ABORT_SCRIPT, [temp], 'write'); };
 
-  let handle: fs.promises.FileHandle;
+  let handle: FileHandle;
   try {
     handle = await fs.promises.open(options.srcPath, 'r');
   } catch (err) {

@@ -25,7 +25,7 @@
  */
 
 import * as crypto from 'crypto';
-import * as fs from 'fs';
+import { rawFs as fs, type Stats } from './raw-fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Transform } from 'stream';
@@ -223,6 +223,7 @@ function traceJob(job: Job): void {
     bytes: job.bytesTotal,
     skipped: job.skipped,
     failed: job.failed,
+    error: job.error ?? 'none',
     state: job.state === 'cancelled' || job.state === 'failed' ? job.state : 'done',
     ms: Date.now() - job.startedAt,
   });
@@ -236,7 +237,7 @@ function throwIfCancelled(job: Job): void {
 
 async function scanSource(job: Job, srcPath: string, name: string): Promise<PlanNode | null> {
   throwIfCancelled(job);
-  let st: fs.Stats;
+  let st: Stats;
   try {
     st = await fs.promises.lstat(srcPath);
   } catch {
@@ -740,7 +741,7 @@ export function localBackend(root: string, onChanged: (anyPathInside: string) =>
       const temp = path.join(dir.abs, `.wmux-upload.${crypto.randomBytes(8).toString('hex')}`);
       const discard = (): Promise<void> => fs.promises.rm(temp, { force: true }).catch(() => undefined);
 
-      let source: fs.Stats;
+      let source: Stats;
       try {
         source = await fs.promises.stat(options.srcPath);
         await pipeline(

@@ -158,6 +158,8 @@ export interface TransferTrace {
   bytes: number;
   skipped: number;
   failed: number;
+  /** The first reason a file failed, or the job did (an ExplorerErrorCode), or `none`. */
+  error: string;
   state: 'done' | 'cancelled' | 'failed';
   ms: number;
 }
@@ -172,7 +174,7 @@ export function traceTransfer(t: TransferTrace): void {
   if (!enabled) return;
   const ms = Math.max(0, Math.round(t.ms));
   sink(
-    `ssh-trace op=transfer dir=${t.dir} sources=${t.sources} nopath=${t.nopath} srcdirs=${t.srcDirs} srczips=${t.srcZips} srczipdirs=${t.srcZipDirs} srctemp=${t.srcTemp} dirs=${t.dirs} files=${t.files} bytes=${t.bytes} skipped=${t.skipped} failed=${t.failed} state=${t.state} ms=${ms}`,
-    { op: 'transfer', dir: t.dir, sources: t.sources, nopath: t.nopath, srcdirs: t.srcDirs, srczips: t.srcZips, srczipdirs: t.srcZipDirs, srctemp: t.srcTemp, dirs: t.dirs, files: t.files, bytes: t.bytes, skipped: t.skipped, failed: t.failed, state: t.state, ms },
+    `ssh-trace op=transfer dir=${t.dir} sources=${t.sources} nopath=${t.nopath} srcdirs=${t.srcDirs} srczips=${t.srcZips} srczipdirs=${t.srcZipDirs} srctemp=${t.srcTemp} dirs=${t.dirs} files=${t.files} bytes=${t.bytes} skipped=${t.skipped} failed=${t.failed} err=${t.error} state=${t.state} ms=${ms}`,
+    { op: 'transfer', dir: t.dir, sources: t.sources, nopath: t.nopath, srcdirs: t.srcDirs, srczips: t.srcZips, srczipdirs: t.srcZipDirs, srctemp: t.srcTemp, dirs: t.dirs, files: t.files, bytes: t.bytes, skipped: t.skipped, failed: t.failed, err: t.error, state: t.state, ms },
   );
 }

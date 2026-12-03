@@ -923,7 +923,7 @@ describe('the trace line of a finished copy', () => {
     const zip = path.join(dir, 'archive.zip');
     fs.writeFileSync(zip, Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]));
     await drop([zip]);
-    expect(lines[0]).toMatch(/^ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=1 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=\d+$/);
+    expect(lines[0]).toMatch(/^ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=1 dirs=0 files=1 bytes=7 skipped=0 failed=0 err=none state=done ms=\d+$/);
   });
 
   it('counts the folders and files under a dropped folder, which is how an unpacked drop shows', async () => {
@@ -981,7 +981,19 @@ describe('the trace line of a finished copy', () => {
     job.update(10);
     job.finish();
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/dir=out sources=1 nopath=0 srcdirs=0 srczips=0 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=10 skipped=0 failed=0 state=done/);
+    expect(lines[0]).toMatch(/dir=out sources=1 nopath=0 srcdirs=0 srczips=0 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=10 skipped=0 failed=0 err=none state=done/);
+  });
+
+  it('names the first reason a copy failed, with no path in it', async () => {
+    const file = path.join(dir, 'x.txt');
+    fs.writeFileSync(file, 'x');
+    const backend = new MemoryBackend();
+    backend.onPut = () => ({ error: 'Permission denied', code: 'denied' as ExplorerErrorCode });
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [file], backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    expect(lines[0]).toContain('failed=1 err=denied state=done');
   });
 
   it('says cancelled and failed as such', () => {

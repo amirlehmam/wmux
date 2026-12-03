@@ -118,14 +118,15 @@ start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `upload`
 
 A copy into or out of the explorer also writes one `op=transfer` line when it ends, with counts only:
 
-    ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=412
+    ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=7 skipped=0 failed=0 err=none state=done ms=412
 
 `sources` is what the user dropped (a folder is one), `nopath` the dropped items that were not files on disk (Windows
 makes those up for the contents of an opened zip or an attachment; they are skipped, and a drop of nothing else says
 so in the bar), `srcdirs`/`srczips`/`srczipdirs` how many sources were folders, were named `*.zip`, or were folders
 named `*.zip`, and `srctemp` how many sat in the system temp folder or an archiver's extraction folder (Windows'
 own zip folder unpacks to `%TEMP%\Temp1_<name>.zip`, 7-Zip to `7zE…`, WinRAR to `Rar$…`: what a file dragged out of
-an archive's window looks like); `dirs`/`files`/`bytes` what was found under them. It answers "what did the copy actually receive?":
+an archive's window looks like); `dirs`/`files`/`bytes` what was found under them, and `err` the first reason a file or the job failed
+(`none` when nothing did). It answers "what did the copy actually receive?":
 a `.zip` dropped from a normal folder is `sources=1 srczips=1 srctemp=0 files=1`; `srctemp>0`, or `srczipdirs>0`, or
 a count of files far above what was dropped, means the items were unpacked by Windows or an archiver before they
 reached wmux, and wmux copies them as they arrived (it never unpacks an archive itself).
@@ -177,6 +178,11 @@ Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the
   cancelling a large folder leaves a partial copy of it. There is no rollback.
 - **Where a drop lands is the folder under the cursor,** which the tree highlights while you drag (a file row means the
   folder holding it), not the row that is selected; anywhere else in the panel it is the root.
+- **Archives stay files.** Electron patches `fs` in the main process so that a path ending in `.asar` is read as a
+  folder (and a malformed one throws "Invalid package"). The code that copies, downloads and fetches files takes
+  its `fs` from `raw-fs.ts` (Electron's `original-fs`), so a dropped `app.asar`, or a folder holding one, is copied as
+  the file it is and not walked into. The explorer's own listing (`explorer-fs.ts`) still uses the patched `fs`, so a
+  folder that holds a broken `.asar` can fail to list (`read failed: Invalid package`).
 - **What is copied.** Regular files and folders. Links, junctions and anything else are skipped and counted, and a
   dropped folder is walked without crossing a link. One file failing does not end the batch; an unreachable host
   does. The copy keeps a file's modified time on Windows and WSL folders.
