@@ -433,6 +433,8 @@ export type ExplorerConflictAction = 'replace' | 'keep-both' | 'skip';
  */
 export interface ExplorerTransferProgress {
   jobId: string;
+  /** Which way the files go: `in` is a drop on the explorer, `out` a file being dragged out of it. */
+  direction?: 'in' | 'out';
   surfaceId: string;
   /** The folder dropped on, relative to the explorer root ('' = the root). */
   destRelPath: string;
@@ -1115,6 +1117,14 @@ export const IPC_CHANNELS = {
   EXPLORER_TRANSFER_START: 'explorer:transfer-start',
   EXPLORER_TRANSFER_CANCEL: 'explorer:transfer-cancel',
   EXPLORER_TRANSFER_RESOLVE: 'explorer:transfer-resolve',
+  // Dragging an entry OUT of the tree. A local or WSL entry is handed to the OS to drag from its own
+  // path (`explorer:drag-start`, one-way, from the window's dragstart); an ssh file is named by a
+  // one-time loopback URL the window puts in the drag's `DownloadURL`, so the drop pulls it
+  // (`explorer:drag-url`, synchronous, because dragstart cannot wait). `explorer:drag-prepare`
+  // starts the loopback server ahead of the first drag.
+  EXPLORER_DRAG_START: 'explorer:drag-start',
+  EXPLORER_DRAG_URL: 'explorer:drag-url',
+  EXPLORER_DRAG_PREPARE: 'explorer:drag-prepare',
   // main -> renderer, throttled, for the window that started the job.
   EXPLORER_TRANSFER_PROGRESS: 'explorer:transfer-progress',
   // The window shows this workspace now (a switch to it, or the window coming

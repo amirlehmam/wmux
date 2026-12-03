@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  carriesFiles, dropTargetFor, formatBytes, isSettled, progressFraction, refusedView, transferErrorKey, upsertJob,
+  canDragOut, carriesFiles, dragFileName, dropTargetFor, formatBytes, isSettled, progressFraction, refusedView, transferErrorKey, upsertJob,
 } from '../../src/renderer/components/Explorer/explorer-transfer-state';
 import type { ExplorerRow } from '../../src/renderer/components/Explorer/explorer-state';
 import type { ExplorerTransferProgress } from '../../src/shared/types';
@@ -103,5 +103,40 @@ describe('transferErrorKey', () => {
     for (const code of ['denied', 'too_large', 'write_failed', 'conflict', 'not_found', 'invalid_path'] as const) {
       expect(en[transferErrorKey(code) as keyof typeof en], code).toBeTruthy();
     }
+  });
+});
+
+describe('canDragOut', () => {
+  it('lets a file or a folder of a local folder go, never a link', () => {
+    expect(canDragOut(row('a.txt', 'file'), false)).toBe(true);
+    expect(canDragOut(row('src', 'dir'), false)).toBe(true);
+    expect(canDragOut(row('lnk', 'symlink'), false)).toBe(false);
+  });
+
+  it('lets only a file of an ssh workspace go: it is pulled as one file, so a folder has no way out', () => {
+    expect(canDragOut(row('a.txt', 'file'), true)).toBe(true);
+    expect(canDragOut(row('src', 'dir'), true)).toBe(false);
+    expect(canDragOut(row('lnk', 'symlink'), true)).toBe(false);
+  });
+});
+
+describe('dragFileName', () => {
+  it('keeps a name Windows takes as it is', () => {
+    for (const ok of ['a.txt', 'My File (1).tar.gz', '.env', 'ünï.zip', 'a-b_c']) expect(dragFileName(ok)).toBe(ok);
+  });
+
+  it('turns what Windows rejects, and the colon that would end the DownloadURL name, into _', () => {
+    expect(dragFileName('a:b.txt')).toBe('a_b.txt');
+    expect(dragFileName('a<b>c"d/e\\f|g?h*i')).toBe('a_b_c_d_e_f_g_h_i');
+    expect(dragFileName('tab\there\nnl\u0000nul')).toBe('tab_here_nl_nul');
+  });
+
+  it('drops a trailing dot or space, and never answers an empty or dot name', () => {
+    expect(dragFileName('name. .')).toBe('name');
+    for (const bad of ['', '.', '..', ' ', '...']) expect(dragFileName(bad), JSON.stringify(bad)).toBe('download');
+  });
+
+  it('cuts a very long name', () => {
+    expect(dragFileName('x'.repeat(500))).toHaveLength(200);
   });
 });

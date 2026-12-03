@@ -10,6 +10,7 @@ import type {
 import type { TranslationKey } from '../../i18n';
 import type { ExplorerRow } from './explorer-state';
 import { explorerErrorKey } from './explorer-errors';
+export { dragFileName } from '../../../shared/drag-file-name';
 
 /**
  * Is this drag carrying files from outside the window? Dragging a tab or a
@@ -81,4 +82,14 @@ export function upsertJob(jobs: TransferView[], next: TransferView): TransferVie
 /** The message for a code: the explorer's own wording, except where "file too large to view" would be wrong. */
 export function transferErrorKey(code: ExplorerErrorCode): TranslationKey {
   return code === 'too_large' ? 'explorer.transfer.error.tooMany' : explorerErrorKey(code);
+}
+
+/**
+ * Which rows can be dragged out. A link never (the jail will not follow it). On an ssh workspace a file
+ * only: it leaves by being pulled as one file, so there is nothing for a folder to be.
+ */
+export function canDragOut(row: Pick<ExplorerRow, 'entry'>, remote: boolean): boolean {
+  const kind = row.entry.kind;
+  if (kind === 'symlink') return false;
+  return remote ? kind === 'file' : true;
 }

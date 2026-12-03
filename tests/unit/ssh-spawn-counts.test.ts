@@ -6,6 +6,8 @@ import {
   remoteCreateEntry,
   remoteListDir,
   remoteReadCodeFile,
+  remoteReadRange,
+  remoteStatFile,
   remoteUploadFile,
   remoteUploadMkdir,
   remoteWriteCodeFile,
@@ -104,6 +106,11 @@ describe.skipIf(!hasPosixTools(['git', 'gnu-find', 'stat-c', 'mktemp']))('remote
       if ('error' in read) throw new Error(read.error);
       const result = await measure(() => remoteWriteCodeFile(targetAt(repo), 'src/index.ts', 'export {};\n', read.mtimeMs, deps()));
       expect(result).toEqual({ spawns: 2, peak: 1 });
+    });
+
+    it('(d1) sizing a file for a drag out is one spawn, and each piece of it one more', async () => {
+      expect(await measure(() => remoteStatFile(targetAt(repo), 'a.txt', deps()))).toEqual({ spawns: 1, peak: 1 });
+      expect(await measure(() => remoteReadRange(targetAt(repo), 'a.txt', 0, 100, deps()))).toEqual({ spawns: 1, peak: 1 });
     });
 
     describe('dropping files in', () => {

@@ -12,7 +12,7 @@ import {
   type CachedTree, type ExplorerRow, type ExplorerTreeCache, type ExplorerTreeState, type StickyRoot,
 } from './explorer-state';
 import { explorerErrorKey } from './explorer-errors';
-import { carriesFiles, dropTargetFor } from './explorer-transfer-state';
+import { canDragOut, carriesFiles, dragFileName, dropTargetFor } from './explorer-transfer-state';
 import { useExplorerTransfers } from './use-explorer-transfers';
 import { ExplorerTransferBar } from './ExplorerTransferBar';
 import { ExplorerTree } from './ExplorerTree';
@@ -397,7 +397,8 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
   // names the destination, shows where a drop would land, and reloads the tree
   // when a copy of THIS pane's folder ends.
   const transfers = useExplorerTransfers(surfaceId, (job) => {
-    if (job.surfaceId === surfaceId) reloadRef.current();
+    // A file leaving the folder changes nothing in it.
+    if (job.surfaceId === surfaceId && job.direction !== 'out') reloadRef.current();
   });
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const dropEnabled = !!surfaceId && !error;
@@ -430,6 +431,34 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
     if (!dropEnabled) return;
     transfers.start(dropDestination(e), Array.from(e.dataTransfer.files));
   }, [dropEnabled, dropDestination, transfers]);
+
+  // ─── Dragging entries out ───────────────────────────────────────────────────
+  // A Windows or WSL entry is a file on this machine: the drag is cancelled here and main starts the OS's own
+  // drag from its path (the jail resolves it; this names only the surface and the relative path). An ssh
+  // file is not here at all: its drag carries a one-time loopback URL as `DownloadURL`, and the drop pulls
+  // the file from the host while it is written — no waiting for a download before the drag can begin.
+  const dragOut = useMemo(() => (surfaceId && !error ? {
+    canDrag: (row: ExplorerRow) => canDragOut(row, rootRemote),
+    onDragStart: (row: ExplorerRow, e: React.DragEvent) => {
+      const drag = window.wmux?.explorer?.drag;
+      if (!drag) { e.preventDefault(); return; }
+      if (!rootRemote) {
+        e.preventDefault();
+        drag.start(surfaceId, row.relPath);
+        return;
+      }
+      const prepared = drag.url(surfaceId, row.relPath);
+      if (!prepared) { e.preventDefault(); return; }
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('DownloadURL', `application/octet-stream:${dragFileName(row.entry.name)}:${prepared.url}`);
+    },
+  } : undefined), [surfaceId, error, rootRemote]);
+
+  // The loopback server behind an ssh drag starts when such a workspace is shown, so that a drag, which
+  // cannot wait, finds it listening.
+  useEffect(() => {
+    if (rootRemote && surfaceId) void window.wmux?.explorer?.drag?.prepare(surfaceId);
+  }, [rootRemote, surfaceId]);
 
   // Hovering a closed folder opens it, so a drop can go to something below it.
   const rowsRef = useRef(rows);
@@ -642,6 +671,7 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
             onViewChanges={viewChanges}
             viewChangesLabel={t('explorer.viewChanges', 'View changes')}
             dropTarget={dropTarget}
+            dragOut={dragOut}
           />
         )}
         {truncated && (

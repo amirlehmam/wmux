@@ -105,6 +105,7 @@ interface Answer { action: ExplorerConflictAction | 'cancel'; applyToAll: boolea
 
 interface Job {
   id: string;
+  direction: 'in' | 'out';
   ownerId: number;
   surfaceId: string;
   destRelPath: string;
@@ -126,6 +127,8 @@ interface Job {
   pending?: (answer: Answer) => void;
   lastSent: number;
   timer?: ReturnType<typeof setTimeout>;
+  /** Called by a cancel, for a job whose copying is not run by this engine (a file dragged out). */
+  onCancel?: () => void;
 }
 
 const jobs = new Map<string, Job>();
@@ -133,6 +136,7 @@ const jobs = new Map<string, Job>();
 function snapshot(job: Job): ExplorerTransferProgress {
   return {
     jobId: job.id,
+    direction: job.direction,
     surfaceId: job.surfaceId,
     destRelPath: job.destRelPath,
     state: job.state,
@@ -446,6 +450,7 @@ export async function startTransfer(args: StartTransferArgs): Promise<ExplorerTr
 
   const job: Job = {
     id: crypto.randomUUID(),
+    direction: 'in',
     ownerId: args.ownerId,
     surfaceId: args.surfaceId,
     destRelPath: args.destRelPath,
@@ -474,6 +479,7 @@ export function cancelTransfer(ownerId: number, jobId: unknown): boolean {
   if (!job || job.ownerId !== ownerId) return false;
   job.abort.abort();
   job.pending?.({ action: 'cancel', applyToAll: false });
+  job.onCancel?.();
   return true;
 }
 
@@ -499,6 +505,87 @@ export function cancelTransfersOf(ownerId: number): void {
 /** Test seam: the registry is module state. */
 export function activeTransferCount(): number {
   return jobs.size;
+}
+
+// ─── Files leaving: progress for a drag out ─────────────────────────────────
+
+/** What a drag-out job is handed to report with. */
+export interface OutboundJob {
+  /** Bytes sent so far. */
+  update(bytesDone: number): void;
+  /** The file is all sent (no argument), or the copy ended early: `'cancelled'`, or why it failed. */
+  finish(error?: ExplorerErrorCode | 'cancelled'): void;
+}
+
+const NO_BACKEND: TransferBackend = {
+  isNameAllowed: () => false,
+  list: async () => ({ error: 'Not a copy into the explorer', code: 'invalid_path' }),
+  mkdir: async () => ({ error: 'Not a copy into the explorer', code: 'invalid_path' }),
+  put: async () => ({ error: 'Not a copy into the explorer', code: 'invalid_path' }),
+  changed: () => undefined,
+};
+
+/**
+ * The bar's entry for a file that is being pulled out of the explorer by a drop (an ssh file, whose bytes
+ * are read when the drop asks for them). The copying is not this engine's; it only owns the numbers, the
+ * throttling and the Cancel, so the user sees one kind of progress whichever way the files go.
+ */
+export function startOutboundJob(args: {
+  ownerId: number;
+  surfaceId: string;
+  name: string;
+  bytesTotal: number;
+  send: (progress: ExplorerTransferProgress) => void;
+  /** Stops the sending; called by a Cancel. */
+  onCancel: () => void;
+}): OutboundJob {
+  const job: Job = {
+    id: crypto.randomUUID(),
+    direction: 'out',
+    ownerId: args.ownerId,
+    surfaceId: args.surfaceId,
+    destRelPath: '',
+    backend: NO_BACKEND,
+    send: args.send,
+    abort: new AbortController(),
+    state: 'running',
+    bytesDone: 0,
+    bytesTotal: args.bytesTotal,
+    filesDone: 0,
+    filesTotal: 1,
+    skipped: 0,
+    failed: 0,
+    current: args.name,
+    lastSent: 0,
+    onCancel: args.onCancel,
+  };
+  jobs.set(job.id, job);
+  emit(job, true);
+  let ended = false;
+  return {
+    update(bytesDone) {
+      if (ended) return;
+      job.bytesDone = bytesDone;
+      emit(job);
+    },
+    finish(error) {
+      if (ended) return;
+      ended = true;
+      job.current = '';
+      if (error === 'cancelled') {
+        job.state = 'cancelled';
+      } else if (error) {
+        job.state = 'failed';
+        job.error = error;
+      } else {
+        job.bytesDone = job.bytesTotal;
+        job.filesDone = 1;
+        job.state = 'done';
+      }
+      emit(job, true);
+      jobs.delete(job.id);
+    },
+  };
 }
 
 // ─── Backends ───────────────────────────────────────────────────────────────

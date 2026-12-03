@@ -12,6 +12,7 @@ import {
   isSafeLocalName,
   localBackend,
   resolveTransferConflict,
+  startOutboundJob,
   startTransfer,
   uniqueName,
 } from '../../src/main/explorer-transfer';
@@ -789,5 +790,89 @@ describe('the local backend, on a real folder', () => {
       expect(leftovers(root)).toEqual([]);
       expect(leftovers(path.join(root, 'proj'))).toEqual([]);
     });
+  });
+});
+
+describe('progress for a file dragged out', () => {
+  const made: Array<{ finish(error?: 'cancelled'): void }> = [];
+  const make = (over: { onCancel?: () => void } = {}) => {
+    const seen: ExplorerTransferProgress[] = [];
+    const onCancel = over.onCancel ?? vi.fn();
+    const job = startOutboundJob({
+      ownerId: 5, surfaceId: 'surf-9', name: 'report.pdf', bytesTotal: 1000, send: (p) => seen.push(p), onCancel,
+    });
+    made.push(job);
+    return { seen, job, onCancel };
+  };
+  afterEach(() => {
+    // A cancel stops the sending; it is the sender that then ends the job, as the server does.
+    cancelTransfersOf(5);
+    for (const job of made.splice(0)) job.finish('cancelled');
+  });
+
+  it('appears at once as one running file going out, with its name and size and no destination', () => {
+    const { seen } = make();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      direction: 'out', state: 'running', surfaceId: 'surf-9', destRelPath: '', current: 'report.pdf',
+      bytesDone: 0, bytesTotal: 1000, filesDone: 0, filesTotal: 1, failed: 0, skipped: 0,
+    });
+    expect(activeTransferCount()).toBe(1);
+  });
+
+  it('counts the bytes sent, and ends complete', async () => {
+    const { seen, job } = make();
+    job.update(400);
+    await vi.waitFor(() => expect(seen.at(-1)?.bytesDone).toBe(400));
+    job.finish();
+    expect(seen.at(-1)).toMatchObject({ state: 'done', bytesDone: 1000, filesDone: 1, current: '' });
+    expect(activeTransferCount()).toBe(0);
+  });
+
+  it('ends as cancelled, or failed with the reason, and says nothing more afterwards', () => {
+    const cancelled = make();
+    cancelled.job.finish('cancelled');
+    expect(cancelled.seen.at(-1)?.state).toBe('cancelled');
+    const failed = make();
+    failed.job.update(10);
+    failed.job.finish('ssh-unreachable');
+    expect(failed.seen.at(-1)).toMatchObject({ state: 'failed', error: 'ssh-unreachable' });
+    const count = failed.seen.length;
+    failed.job.update(900);
+    failed.job.finish();
+    expect(failed.seen).toHaveLength(count);
+    expect(activeTransferCount()).toBe(0);
+  });
+
+  it('a Cancel from the window that owns it stops the sending; another window\'s does nothing', () => {
+    const { seen, onCancel } = make();
+    const id = seen[0].jobId;
+    expect(cancelTransfer(6, id)).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(cancelTransfer(5, id)).toBe(true);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer to a conflict is not something it waits for', () => {
+    const { seen } = make();
+    expect(resolveTransferConflict(5, seen[0].jobId, 'replace', true)).toBe(false);
+  });
+
+  it('is stopped with the rest of a closed window\'s jobs', () => {
+    const { onCancel } = make();
+    cancelTransfersOf(5);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('a drop on the explorer is reported as going in', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-dir-'));
+    const file = path.join(dir, 'a.txt');
+    fs.writeFileSync(file, 'x');
+    const backend = new MemoryBackend();
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [file], backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    expect(seen.every((p) => p.direction === 'in')).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

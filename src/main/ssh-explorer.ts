@@ -279,6 +279,22 @@ if [ -e "$new" ]; then exit ${EXIT.conflict}; fi
 mkdir -- "$new" || exit ${EXIT.writeFailed}
 `;
 
+// ─── Downloads (drag out) ───────────────────────────────────────────────────
+// A remote file leaves in pieces, each its own request, so a large file is never one buffer and a
+// copy that is cancelled stops after the piece in flight. Reads, so they may be repeated by the
+// worker. $3 = offset, $4 = length, both digits only (checked again here).
+
+/** Prints "<size> <mtime-seconds>" of a regular file. */
+export const DOWNLOAD_STAT_SCRIPT = `${PRELUDE}${NEEDS_FILE}[ -r "$cur" ] || exit ${EXIT.denied}
+find "$cur" -prune -printf '%s %T@' || exit ${EXIT.denied}
+`;
+
+/** Prints up to $4 bytes of the file from byte $3. Fewer than that, or none, at the end of the file. */
+export const DOWNLOAD_CHUNK_SCRIPT = `${PRELUDE}${NEEDS_FILE}[ -r "$cur" ] || exit ${EXIT.denied}
+case $3$4 in ''|*[!0-9]*) exit ${EXIT.invalidPath};; esac
+tail -c +$(( $3 + 1 )) -- "$cur" | head -c "$4"
+`;
+
 // ─── Pure helpers ───────────────────────────────────────────────────────────
 
 export { remoteRelSegments };
@@ -347,6 +363,7 @@ function traceOpOf(script: string): string {
     [CREATE_SCRIPT, 'create'], [RENAME_SCRIPT, 'rename'], [DELETE_SCRIPT, 'delete'],
     [UPLOAD_CHUNK_SCRIPT, 'upload'], [UPLOAD_FINISH_SCRIPT, 'upload'], [UPLOAD_ABORT_SCRIPT, 'upload'],
     [UPLOAD_SIZE_SCRIPT, 'upload'], [UPLOAD_MKDIR_SCRIPT, 'upload'],
+    [DOWNLOAD_STAT_SCRIPT, 'download'], [DOWNLOAD_CHUNK_SCRIPT, 'download'],
   ];
   return ops.find(([known]) => known === script)?.[1] ?? 'script';
 }
@@ -710,4 +727,59 @@ async function sendChunk(
   if (size !== offset) return first;
   const again = await run(UPLOAD_CHUNK_SCRIPT, [temp, String(offset)], 'write', chunk);
   return 'error' in again ? again : null;
+}
+
+// ─── Downloads (drag out) ───────────────────────────────────────────────────
+
+/** One request's worth of a file leaving. */
+export const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+
+export interface RemoteFileInfo {
+  /** Base name, for the file it becomes on this machine. */
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
+/** Size and modified time of a regular file of the checkout. */
+export async function remoteStatFile(
+  target: SshTarget,
+  relPath: unknown,
+  deps: RemoteDeps = defaultDeps,
+): Promise<RemoteFileInfo | ExplorerListError> {
+  const segments = remoteRelSegments(relPath);
+  if (!Array.isArray(segments)) return segments;
+  if (segments.length === 0) return fail('Invalid path', 'invalid_path');
+  const ran = await exec(target, DOWNLOAD_STAT_SCRIPT, [target.path, segments.join('/')], 'read', deps);
+  if ('error' in ran) return ran;
+  const match = /^(\d+) (\d+(?:\.\d+)?)$/.exec(ran.stdout.trim());
+  if (!match) return fail('Failed to read from the remote host', 'read_failed');
+  return { name: segments[segments.length - 1], size: Number(match[1]), mtimeMs: mtimeMsOf(match[2]) };
+}
+
+/**
+ * Up to `length` bytes of a file from `offset`; fewer (or none) at its end. The reads of one file are
+ * separate requests, so a file that changes between them is the caller's to notice (`remoteStatFile`).
+ */
+export async function remoteReadRange(
+  target: SshTarget,
+  relPath: unknown,
+  offset: number,
+  length: number,
+  deps: RemoteDeps = defaultDeps,
+): Promise<Buffer | ExplorerListError> {
+  const segments = remoteRelSegments(relPath);
+  if (!Array.isArray(segments)) return segments;
+  if (segments.length === 0 || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) {
+    return fail('Invalid path', 'invalid_path');
+  }
+  const ran = await exec(
+    target,
+    DOWNLOAD_CHUNK_SCRIPT,
+    [target.path, segments.join('/'), String(offset), String(length)],
+    'read',
+    deps,
+    { maxBuffer: length + 4096 },
+  );
+  return 'error' in ran ? ran : ran.stdoutBuffer;
 }

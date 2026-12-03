@@ -34,7 +34,7 @@ import { getDefaultTheme, getThemeByName, loadBundledThemes } from './theme-load
 import { parseWindowsTerminalConfig, parseGhosttyConfig, loadProjectProfiles, importWindowsTerminalProfiles } from './config-loader';
 import { loadUserConfig, getConfigPath, resetConfigWarnings } from './user-config';
 import { loadUserLocales } from './user-locales';
-import { WindowManager, supportsBackdropMaterial, supportsTransparency, toWindowMaterial } from './window-manager';
+import { WindowManager, getAppIcon, supportsBackdropMaterial, supportsTransparency, toWindowMaterial } from './window-manager';
 import { refreshShellIconCache, takeIconChangeNotice } from './icon-cache';
 import { CDPBridge } from './cdp-bridge';
 import { CDPProxy } from './cdp-proxy';
@@ -55,15 +55,22 @@ import {
   readRemoteMarkdown,
   saveRemoteMarkdown,
 } from './ssh-markdown';
-import { remoteListDir } from './ssh-explorer';
+import { remoteListDir, remoteReadRange, remoteStatFile } from './ssh-explorer';
 import {
   cancelTransfer,
   cancelTransfersOf,
   localBackend,
   resolveTransferConflict,
   sshBackend,
+  startOutboundJob,
   startTransfer,
 } from './explorer-transfer';
+import {
+  ensureDragServer,
+  forgetDragDownloadsOf,
+  registerDragDownload,
+  startLocalDrag,
+} from './explorer-drag-out';
 import type { TransferBackend } from './explorer-transfer-backend';
 import {
   ownedRemoteTarget,
@@ -1687,7 +1694,10 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       if (!transferOwners.has(sender)) {
         transferOwners.add(sender);
         // Nobody is left to answer a conflict or to see the result: stop what this window started.
-        sender.once('destroyed', () => cancelTransfersOf(sender.id));
+        sender.once('destroyed', () => {
+          cancelTransfersOf(sender.id);
+          forgetDragDownloadsOf(sender.id);
+        });
       }
       return startTransfer({
         ownerId: sender.id,
@@ -1707,6 +1717,66 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     (event, jobId: unknown, action: unknown, applyToAll: unknown) =>
       resolveTransferConflict(event.sender.id, jobId, action, applyToAll),
   );
+
+  // Dragging an entry out of the tree (explorer-drag-out.ts). A Windows or WSL entry is dragged by the
+  // OS from its own path, which comes from the jail and never from the window; an ssh file is named by a
+  // one-time loopback URL that the drop pulls, read from the host as it is written.
+  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_START, async (event, surfaceId: unknown, relPath: unknown) => {
+    try {
+      // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
+      const resolved = await resolveExplorerPath(surfaceId, relPath, event.sender, 'any');
+      if ('error' in resolved) return;
+      startLocalDrag(event.sender, resolved.abs, getAppIcon()?.resize({ width: 32, height: 32 }));
+    } catch (err) {
+      console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
+    }
+  });
+  // The loopback server is started when an ssh workspace is shown, so that dragstart (which cannot wait)
+  // finds it listening.
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_DRAG_PREPARE, async (event, surfaceId: unknown) => {
+    if (!ownsLiveSurface(surfaceId, event.sender)) return false;
+    try {
+      await ensureDragServer();
+      return true;
+    } catch (err) {
+      console.error('[explorer-drag] no loopback server:', err instanceof Error ? err.message : err);
+      return false;
+    }
+  });
+  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_URL, (event, surfaceId: unknown, relPath: unknown) => {
+    event.returnValue = null;
+    if (!ownsLiveSurface(surfaceId, event.sender) || typeof relPath !== 'string' || relPath === '') return;
+    const sender = event.sender;
+    const name = relPath.split('/').pop() ?? relPath;
+    event.returnValue = registerDragDownload({
+      ownerId: sender.id,
+      // Resolved when the drop asks for the file: the target, the file's size and its bytes all come from the
+      // host then, through the same route as a listing.
+      open: async (cancel) => {
+        const target = await remoteTargetFor(surfaceId, sender);
+        if (!target) return { error: 'Not a remote workspace', code: 'not_found' as const };
+        const info = await remoteStatFile(target, relPath);
+        if ('error' in info) return info;
+        const job = startOutboundJob({
+          ownerId: sender.id,
+          surfaceId,
+          name: info.name,
+          bytesTotal: info.size,
+          send: (progress) => {
+            if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+          },
+          onCancel: cancel,
+        });
+        return {
+          name: info.name,
+          size: info.size,
+          read: (offset, length) => remoteReadRange(target, relPath, offset, length),
+          progress: job.update,
+          finish: job.finish,
+        };
+      },
+    }, name);
+  });
 
   // OSC 7 (#378): a shell announcing its directory through its own output —
   // the only cwd a `wsl` typed into a PowerShell pane can report. Anything the

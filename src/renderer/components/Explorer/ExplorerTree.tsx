@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { ExplorerRow } from './explorer-state';
 import { computeKeyNavOutcome } from './explorer-keynav';
 import { statFor, isTouched, type DiffStatMap } from './explorer-diff';
+import { keepPaneFocus } from '../Sidebar/keep-pane-focus';
 
 interface ExplorerTreeProps {
   rows: ExplorerRow[];
@@ -23,6 +24,11 @@ interface ExplorerTreeProps {
   viewChangesLabel?: string;
   /** The folder a drag of files is over (rel-path), so its row can say where a drop would land. */
   dropTarget?: string | null;
+  /** Dragging an entry OUT of the tree: which rows can be, and what a drag of one does. Absent = no row is draggable. */
+  dragOut?: {
+    canDrag: (row: ExplorerRow) => boolean;
+    onDragStart: (row: ExplorerRow, event: React.DragEvent) => void;
+  };
 }
 
 /**
@@ -84,7 +90,7 @@ function describeRow(
 
 export function ExplorerTree({
   rows, selectedRelPath, onToggleDir, onSelect, onActivate, onContextMenu,
-  diffStats, touched, onViewChanges, viewChangesLabel, dropTarget,
+  diffStats, touched, onViewChanges, viewChangesLabel, dropTarget, dragOut,
 }: ExplorerTreeProps): React.JSX.Element {
   // Roving tabIndex (ARIA tree pattern): exactly one row is a tab stop at a
   // time, everything else is -1. This is deliberately separate from
@@ -181,6 +187,7 @@ export function ExplorerTree({
         const isLink = row.entry.kind === 'symlink';
         const dimmed = !isDir && !row.entry.viewable;
         const isFocused = index === focusedIndex;
+        const draggable = !!dragOut && dragOut.canDrag(row);
         const stat = statFor(diffStats, row.relPath);
         // A folder's dot means "something under here was touched", which is what
         // makes a collapsed tree still tell you where the agent has been.
@@ -226,7 +233,11 @@ export function ExplorerTree({
             // keyboard focus target. Moving the tab stop is all it does: the
             // roving-focus effect deliberately does NOT call .focus() for a
             // click, or the preventDefault above would be undone a tick later.
-            onMouseDown={(e) => e.preventDefault()}
+            // A draggable row cannot have its press cancelled: that cancels Chromium's own drag too. Its
+            // focus is handed back to the pane after the press instead (keepPaneFocus).
+            draggable={draggable || undefined}
+            onDragStart={draggable ? (e) => dragOut?.onDragStart(row, e) : undefined}
+            onMouseDown={(e) => { if (draggable) keepPaneFocus(e); else e.preventDefault(); }}
             onClick={(e) => {
               // Disarm: a key press whose outcome left the index unchanged
               // never reached the effect, so the arm could still be pending.

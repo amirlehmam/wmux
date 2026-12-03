@@ -174,8 +174,28 @@ Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the
   whether the chunk landed, and only a chunk that did not is sent again, once. A chunk is only appended at the exact
   offset the temp file has reached. The trace shows each request as `op=upload`.
 
+### Dragging entries out
+
+Rows of the folder view can be dragged out to Windows Explorer, the desktop or another app.
+
+- **Windows and WSL folders**: the file or folder is already on this machine, so the window cancels its own drag
+  and main starts the operating system's drag from the entry's path (`webContents.startDrag`). The path comes from
+  `resolveInRoot`, never from the window, and a link is not draggable. A WSL folder is dragged from its share path.
+- **ssh workspaces**: files only. The drag carries a one-time `http://127.0.0.1:<port>/<token>/<name>` URL as its
+  `DownloadURL`, so the destination pulls the file when the drop lets go, and the bytes are read from the host (in
+  1 MiB `download` requests, `op=download` in the trace) while the destination writes them. Nothing is fetched until
+  then, and the bar shows the copy like any other, with a Cancel that ends the response. The loopback server answers
+  only `127.0.0.1`, only a request whose `Host` is its own address, and only a 256-bit token made for one drag and
+  forgotten after ten minutes or when its window closes; a token stands for a surface and a relative path and is
+  resolved through the same jailed ssh route as a listing when the file is asked for. A file that changes size under
+  the copy ends it as a broken connection, never as a complete file.
+- A folder of an ssh workspace cannot be dragged out: it would have to be unpacked on the host or sent as many
+  files, and a drag names exactly one.
+
+Not verified without Windows: that the destination honours `DownloadURL` for a drop from this Electron build.
+
 Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),
-every further chunk one more, a folder made for a dropped folder one.
+every further chunk one more, a folder made for a dropped folder one. Dragging a file out costs one spawn to size it and one per 1 MiB piece.
 
 Not verified without Windows: dragging from a real Windows Explorer window, copying across a real WSL share, and the
 throughput of the chunk requests over a real `wsl.exe -> ssh` chain.
