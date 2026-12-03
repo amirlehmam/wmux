@@ -234,3 +234,111 @@ button.explorer-panel__diffbar:hover {
   color: rgba(var(--ui-overlay-rgb),0.5);
   white-space: normal;
 }
+
+/* ─── Dropping files in ─────────────────────────────────────────────────── */
+.explorer-panel__body--drop {
+  outline: 2px dashed var(--ui-accent, rgba(var(--ui-overlay-rgb),0.6));
+  outline-offset: -2px;
+}
+
+.explorer-row--drop-target {
+  background: rgba(var(--ui-overlay-rgb),0.16);
+  outline: 1px solid var(--ui-accent, rgba(var(--ui-overlay-rgb),0.6));
+  outline-offset: -1px;
+}
+
+.explorer-transfers {
+  flex-shrink: 0;
+  max-height: 45%;
+  overflow: auto;
+  border-top: 1px solid rgba(var(--ui-overlay-rgb),0.12);
+}
+
+.explorer-transfer {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: rgba(var(--ui-overlay-rgb),0.85);
+}
+
+.explorer-transfer + .explorer-transfer {
+  border-top: 1px solid rgba(var(--ui-overlay-rgb),0.08);
+}
+
+.explorer-transfer--problem .explorer-transfer__status {
+  color: var(--ui-danger, #e5534b);
+}
+
+.explorer-transfer__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.explorer-transfer__status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-transfer__btn {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  font-size: 11px;
+  border: 1px solid rgba(var(--ui-overlay-rgb),0.2);
+  border-radius: 3px;
+  background: var(--ui-bg-3);
+  color: var(--ui-fg);
+  cursor: pointer;
+}
+
+.explorer-transfer__btn:hover {
+  background: rgba(var(--ui-overlay-rgb),0.12);
+}
+
+.explorer-transfer__track {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: rgba(var(--ui-overlay-rgb),0.12);
+  overflow: hidden;
+}
+
+.explorer-transfer__fill {
+  height: 100%;
+  background: var(--ui-accent, rgba(var(--ui-overlay-rgb),0.7));
+  transition: width 120ms linear;
+}
+
+.explorer-transfer__fill--indeterminate {
+  width: 30% !important;
+  animation: explorer-transfer-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes explorer-transfer-slide {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(340%); }
+}
+
+.explorer-transfer__file {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(var(--ui-overlay-rgb),0.55);
+}
+
+.explorer-transfer__choices {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.explorer-transfer__all {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 11px;
+}

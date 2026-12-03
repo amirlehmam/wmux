@@ -398,6 +398,7 @@ export type ExplorerErrorCode =
   | 'conflict'        // changed on disk since it was read; the save was REFUSED, not merged
   | 'write_failed'
   // ─── Remote (ssh) explorer ───────────────────────────────────────────
+  | 'no_file'         // dropped items that are not files on disk (the contents of an opened zip, an attachment)
   | 'ssh-unreachable'; // the workspace's remote host could not be reached over ssh; nothing local is shown instead
 
 /** `error` stays English for main-process callers; `code` is what the renderer
@@ -411,6 +412,57 @@ export type TerminalFileLinkTarget =
   | { kind: 'markdown'; absPath: string; name: string };
 
 export type TerminalFileLinkResult = TerminalFileLinkTarget | ExplorerListError;
+
+// ─── Explorer: copying files in by drag and drop ────────────────────────────
+
+/** Where a copy job is. `awaiting-conflict` is the only state that waits for the user. */
+export type ExplorerTransferState =
+  | 'scanning'
+  | 'running'
+  | 'awaiting-conflict'
+  | 'done'
+  | 'cancelled'
+  | 'failed';
+
+/** How a name that already exists in the folder is dealt with. Only ever the user's answer. */
+export type ExplorerConflictAction = 'replace' | 'keep-both' | 'skip';
+
+/**
+ * One job's progress, pushed from main on `EXPLORER_TRANSFER_PROGRESS`. It
+ * carries counts and the BASE NAME of the file being copied, never a path: the
+ * renderer already knows where it dropped to.
+ */
+export interface ExplorerTransferProgress {
+  jobId: string;
+  /** Which way the files go: `in` is a drop on the explorer, `out` a file being dragged out of it. */
+  direction?: 'in' | 'out';
+  surfaceId: string;
+  /** The folder dropped on, relative to the explorer root ('' = the root). */
+  destRelPath: string;
+  state: ExplorerTransferState;
+  bytesDone: number;
+  bytesTotal: number;
+  filesDone: number;
+  filesTotal: number;
+  /** Entries the user chose to Skip, plus links and special files, which are never copied. */
+  skipped: number;
+  /** Files that could not be copied; the job carries on past them. */
+  failed: number;
+  /** Base name of the file being copied, or of the name waiting for an answer. */
+  current: string;
+  /** Why the job failed as a whole, or the first reason a file failed. */
+  error?: ExplorerErrorCode;
+  /**
+   * How a file going out ended well: `dragged` when the drag it was fetched for started by itself (the
+   * button was still held), `ready` when the button was let go first and it has to be dragged again, `saved`
+   * when Download to… wrote it to the folder the user chose.
+   */
+  outcome?: 'dragged' | 'ready' | 'saved';
+  /** What a file going out is for: a `drag` it is being fetched for, or a `save` the user asked for. */
+  purpose?: 'drag' | 'save';
+}
+
+export type ExplorerTransferStart = { jobId: string } | ExplorerListError;
 
 /**
  * One changed file, as the explorer's +N/-N column consumes it.
@@ -1067,6 +1119,23 @@ export const IPC_CHANNELS = {
   // payload: main parses and gates it, so the allow-list sits on the trusted
   // side. Answers the accepted Windows path, or null.
   EXPLORER_REPORT_OSC7: 'explorer:report-osc7',
+  // Copying files dropped on the explorer into the folder it shows. The
+  // renderer names the surface and a RELATIVE destination folder, and the files
+  // as File objects the preload turns into paths; main owns the jail, the root,
+  // the conflict rule and the progress. See main/explorer-transfer.ts.
+  EXPLORER_TRANSFER_START: 'explorer:transfer-start',
+  EXPLORER_TRANSFER_CANCEL: 'explorer:transfer-cancel',
+  EXPLORER_TRANSFER_RESOLVE: 'explorer:transfer-resolve',
+  // Dragging an entry OUT of the tree: one-way, from the window's dragstart. A local or WSL entry is handed
+  // to the OS to drag from its own path; an ssh file is fetched into a private temp copy first (behind the
+  // bar), and the drag that finds the copy ready goes out from it. See main/explorer-drag-out.ts.
+  EXPLORER_DRAG_START: 'explorer:drag-start',
+  // The button that started a drag was let go: a fetch that was waiting to start the drag when it arrived stops waiting.
+  EXPLORER_DRAG_RELEASE: 'explorer:drag-release',
+  // "Download to…" for an ssh file: main asks for the folder in the system's dialog, so the window names only the file.
+  EXPLORER_DOWNLOAD: 'explorer:download',
+  // main -> renderer, throttled, for the window that started the job.
+  EXPLORER_TRANSFER_PROGRESS: 'explorer:transfer-progress',
   // The window shows this workspace now (a switch to it, or the window coming
   // back): main starts the persistent worker of its ssh target, or of its WSL distro when its
   // folder is on a WSL share, so the first click does not pay the start (exec-warm.ts).
