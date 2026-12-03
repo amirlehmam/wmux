@@ -95,7 +95,7 @@ In a browser tab, **Agent** mode shows the Chrome page your agent drives, and yo
 
 ### Review without leaving the terminal
 
-Open the file explorer with **Ctrl+Shift+X** or the Git view with **Ctrl+Alt+G**. Browse working changes, compare a branch against its base and read the commit graph. The Git view stays on the repository you opened while you move between agent panes. Drag files or folders from Windows Explorer onto the file explorer to copy them into a folder, on a Windows folder, a WSL folder or an ssh workspace; a progress bar shows long copies and asks before replacing a name that exists. Entries can be dragged back out of the explorer to Windows Explorer or the desktop (files only on an ssh workspace).
+Open the file explorer with **Ctrl+Shift+X** or the Git view with **Ctrl+Alt+G**. Browse working changes, compare a branch against its base and read the commit graph. The Git view stays on the repository you opened while you move between agent panes. Drag files or folders from Windows Explorer onto the file explorer to copy them into a folder, on a Windows folder, a WSL folder or an ssh workspace; a progress bar shows long copies and asks before replacing a name that exists. Entries can be dragged back out of the explorer to Windows Explorer or the desktop; an ssh file is fetched first (a bar shows it) and then dragged.
 
 The file viewer handles quick edits, and Markdown panes render plans and docs with diagrams and math. Git worktree workspaces give parallel tasks their own checkout when they touch the same repository.
 

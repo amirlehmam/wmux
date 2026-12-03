@@ -377,6 +377,8 @@ export const pl: Translation = {
   'explorer.transfer.skip': 'Pomiń',
   'explorer.transfer.applyAll': 'Zastosuj do wszystkich konfliktów',
   'explorer.transfer.error.tooMany': 'Zbyt wiele plików naraz',
+  'explorer.transfer.fetching': 'Pobieranie „{name}” do przeciągnięcia · {size}',
+  'explorer.transfer.readyToDrag': '„{name}” jest gotowy: przeciągnij go teraz',
   'code.error.not_found': 'Nie znaleziono pliku',
   'code.error.read_failed': 'Nie można odczytać tego pliku',
   'code.error.not_granted': 'Otwórz ten plik z drzewa przed zapisaniem',

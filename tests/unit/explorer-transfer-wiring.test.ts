@@ -103,35 +103,34 @@ describe('the explorer panel', () => {
 
 describe('dragging out: main', () => {
   const start = handlerBody('EXPLORER_DRAG_START');
-  const url = handlerBody('EXPLORER_DRAG_URL');
 
-  it('a local drag comes from the jail, which refuses an ssh pane, and never from a path the window gave', () => {
-    expect(start).toContain("resolveExplorerPath(surfaceId, relPath, event.sender, 'any')");
-    expect(start.indexOf('resolveExplorerPath(')).toBeLessThan(start.indexOf('startLocalDrag('));
+  it('a local entry is dragged from the jail\'s path, which refuses an ssh pane, never from a path the window gave', () => {
+    expect(start).toContain("resolveExplorerPath(surfaceId, relPath, sender, 'any')");
     expect(start).toContain("if ('error' in resolved) return;");
-    expect(start).toContain('startLocalDrag(event.sender, resolved.abs');
+    expect(start).toContain('startLocalDrag(sender, resolved.abs');
     expect(start).not.toMatch(/startLocalDrag\([^)]*relPath/);
+    // the jailed local path is only reached for a surface that is not remote
+    expect(start.indexOf('remoteTargetFor(surfaceId, sender)')).toBeLessThan(start.indexOf('resolveExplorerPath('));
   });
 
-  it('an ssh drag is a token for (window, surface, relative path), resolved only when the drop asks', () => {
-    expect(url).toContain('ownsLiveSurface(surfaceId, event.sender)');
-    expect(url.indexOf('ownsLiveSurface(')).toBeLessThan(url.indexOf('registerDragDownload('));
-    expect(url).toContain('event.returnValue = null;');
-    const open = url.slice(url.indexOf('open: async (cancel)'));
-    expect(open.indexOf('remoteTargetFor(surfaceId, sender)')).toBeLessThan(open.indexOf('remoteStatFile('));
-    expect(open).toContain('remoteReadRange(target, relPath, offset, length)');
-    expect(open).toContain('onCancel: cancel');
-    expect(open).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
+  it('an ssh file is fetched first, keyed by window and the file as the host knows it, and dragged only once the copy is ready', () => {
+    const remote = start.slice(start.indexOf('if (target) {'), start.indexOf('// `explorerRootFor` refuses'));
+    expect(remote).toContain('remoteRelSegments(relPath)');
+    expect(remote).toContain('`${sender.id}\\0${remoteFilePath(target, segments)}`');
+    expect(remote).toContain('remoteStatFile(target, relPath)');
+    expect(remote).toContain('remoteReadRange(target, relPath, offset, length)');
+    expect(remote).toContain('onCancel: cancel');
+    expect(remote).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
+    expect(remote).toContain("if (answer.state === 'ready') startLocalDrag(sender, answer.path");
+    // a copy that is not ready is not dragged
+    expect(remote.indexOf("answer.state === 'ready'")).toBeGreaterThan(remote.indexOf('dragCache.request('));
   });
 
-  it('the loopback server is started by the window that shows an ssh workspace, and only for a surface it owns', () => {
-    const prepare = handlerBody('EXPLORER_DRAG_PREPARE');
-    expect(prepare).toContain('ownsLiveSurface(surfaceId, event.sender)');
-    expect(prepare).toContain('await ensureDragServer()');
-  });
-
-  it('a window that closes loses its tokens as well as its copies', () => {
-    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('forgetDragDownloadsOf(sender.id)');
+  it('the copies live in a folder of main\'s own and go with the window and at quit', () => {
+    expect(handlers).toContain("new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') })");
+    expect(handlers).toContain('dragCache.sweepStale();');
+    expect(handlers).toContain("app.once('will-quit', () => dragCache.dispose());");
+    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('dragCache.forgetOwner(sender.id)');
   });
 });
 
@@ -139,22 +138,24 @@ describe('dragging out: the window', () => {
   const preload = read('src/preload/index.ts');
   const panel = read('src/renderer/components/Explorer/ExplorerPanel.tsx');
   const tree = read('src/renderer/components/Explorer/ExplorerTree.tsx');
+  const bar = read('src/renderer/components/Explorer/ExplorerTransferBar.tsx');
 
   it('the bridge names a surface and a relative path, never a path of this machine', () => {
     const bridge = preload.slice(preload.indexOf('drag: {'), preload.indexOf('transfer: {'));
     expect(bridge).toContain('start: (surfaceId: string, relPath: string): void =>');
-    expect(bridge).toContain('url: (surfaceId: string, relPath: string)');
-    expect(bridge).toContain('ipcRenderer.sendSync(IPC_CHANNELS.EXPLORER_DRAG_URL, surfaceId, relPath)');
+    expect(bridge).toContain('ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath)');
+    expect(bridge).not.toContain('sendSync');
   });
 
-  it('a local entry cancels the browser drag and lets the OS drag; an ssh file carries a DownloadURL', () => {
-    const drag = panel.slice(panel.indexOf('const dragOut = useMemo'), panel.indexOf('// The loopback server behind an ssh drag'));
-    const local = drag.slice(drag.indexOf('if (!rootRemote) {'), drag.indexOf('const prepared'));
-    expect(local).toContain('e.preventDefault();');
-    expect(local).toContain('drag.start(surfaceId, row.relPath);');
-    expect(drag).toContain("e.dataTransfer.setData('DownloadURL', `application/octet-stream:${dragFileName(row.entry.name)}:${prepared.url}`)");
-    // no URL means no drag, rather than a drag that carries nothing
-    expect(drag).toContain('if (!prepared) { e.preventDefault(); return; }');
+  it('every drag out cancels the browser\'s own drag and asks main for the OS one, local or ssh', () => {
+    const drag = panel.slice(panel.indexOf('const dragOut = useMemo'), panel.indexOf('// Hovering a closed folder'));
+    expect(drag.indexOf('e.preventDefault();')).toBeLessThan(drag.indexOf('drag.start(surfaceId, row.relPath)'));
+    expect(drag).not.toContain('DownloadURL');
+    expect(drag).toContain('canDragOut(row, rootRemote)');
+  });
+
+  it('says so, rather than dragging nothing, when the preload is older than the window', () => {
+    expect(panel).toContain('dragging out needs a current preload');
   });
 
   it('a file leaving does not reload the folder it left', () => {
@@ -164,5 +165,12 @@ describe('dragging out: the window', () => {
   it('a draggable row keeps its press, because cancelling it cancels the browser drag', () => {
     expect(tree).toContain("onMouseDown={(e) => { if (draggable) keepPaneFocus(e); else e.preventDefault(); }}");
     expect(tree).toContain('draggable={draggable || undefined}');
+  });
+
+  it('the bar tells a file being fetched for a drag, and one that is ready to drag, apart from a copy', () => {
+    expect(bar).toContain("job.state === 'done' && job.direction === 'out'");
+    expect(bar).toContain("job.state === 'running' && job.direction === 'out'");
+    expect(bar).toContain("'explorer.transfer.readyToDrag'");
+    expect(bar).toContain("'explorer.transfer.fetching'");
   });
 });

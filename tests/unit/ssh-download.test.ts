@@ -2,7 +2,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import {
@@ -11,7 +10,7 @@ import {
   remoteStatFile,
   type RemoteDeps,
 } from '../../src/main/ssh-explorer';
-import { ensureDragServer, registerDragDownload, stopDragServer } from '../../src/main/explorer-drag-out';
+import { DragCache } from '../../src/main/explorer-drag-out';
 import { startOutboundJob } from '../../src/main/explorer-transfer';
 import { parseSshTarget, type SshTarget } from '../../src/main/ssh-targets';
 import type { RunResult, SshRunner } from '../../src/main/ssh-exec';
@@ -59,9 +58,8 @@ describe.skipIf(!hasPosixTools(['gnu-find', 'stat-c']))('reading a remote file i
   });
   afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
   beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => undefined); });
-  afterEach(async () => {
+  afterEach(() => {
     vi.restoreAllMocks();
-    await stopDragServer();
   });
 
   it('says how big a file is, what it is called and when it changed', async () => {
@@ -138,52 +136,43 @@ describe.skipIf(!hasPosixTools(['gnu-find', 'stat-c']))('reading a remote file i
     expect(await remoteReadRange(target, 'bin.dat', 0, 10, depsWith(down))).toMatchObject({ code: 'ssh-unreachable' });
   });
 
-  describe('pulled by a drop, end to end', () => {
-    const pull = (url: string): Promise<{ status: number; body: Buffer }> => new Promise((resolve, reject) => {
-      http.get(url, (res) => {
-        const parts: Buffer[] = [];
-        res.on('data', (c: Buffer) => parts.push(c));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(parts) }));
-        res.on('error', reject);
-      }).on('error', reject);
-    });
-
-    it('streams the remote file through the loopback URL byte for byte, with progress for the bar', async () => {
+  describe('fetched for a drag, end to end', () => {
+    it('copies the remote file into the cache byte for byte, with progress for the bar, and offers it to be dragged', async () => {
       const content = crypto.randomBytes(DOWNLOAD_CHUNK_BYTES + 99);
       fs.writeFileSync(path.join(remote, 'drag.zip'), content);
-      await ensureDragServer();
+      const cacheRoot = path.join(tmp, 'cache');
+      const cache = new DragCache({ root: cacheRoot });
       const seen: ExplorerTransferProgress[] = [];
-      const made = registerDragDownload({
-        ownerId: 3,
-        open: async (cancel) => {
-          const info = await remoteStatFile(target, 'drag.zip', deps);
-          if ('error' in info) return info;
-          const job = startOutboundJob({ ownerId: 3, surfaceId: 's', name: info.name, bytesTotal: info.size, send: (p) => seen.push(p), onCancel: cancel });
-          return { name: info.name, size: info.size, read: (o, l) => remoteReadRange(target, 'drag.zip', o, l, deps), progress: job.update, finish: job.finish };
-        },
-      }, 'drag.zip');
-      const got = await pull(made!.url);
-      expect(got.status).toBe(200);
-      expect(got.body.equals(content)).toBe(true);
-      await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+      let cancel: (() => void) | undefined;
+      const answer = cache.request(
+        'k', 3,
+        { stat: () => remoteStatFile(target, 'drag.zip', deps), read: (o, l) => remoteReadRange(target, 'drag.zip', o, l, deps) },
+        (name, size, onCancel) => { cancel = onCancel; return startOutboundJob({ ownerId: 3, surfaceId: 's', name, bytesTotal: size, send: (p) => seen.push(p), onCancel }); },
+      );
+      expect(answer).toEqual({ state: 'fetching' });
+      await cache.settled('k');
+      const hit = cache.peek('k');
+      expect(hit).toBeDefined();
+      expect(path.basename(hit!.path)).toBe('drag.zip');
+      expect(fs.readFileSync(hit!.path).equals(content)).toBe(true);
+      expect(cancel).toBeDefined();
       expect(seen[0]).toMatchObject({ direction: 'out', state: 'running', bytesTotal: content.length, current: 'drag.zip' });
-      expect(seen.at(-1)).toMatchObject({ direction: 'out', bytesDone: content.length, filesDone: 1, filesTotal: 1 });
+      // A finished fetch keeps its name, so the bar can say which file is ready to drag.
+      expect(seen.at(-1)).toMatchObject({ direction: 'out', state: 'done', bytesDone: content.length, filesDone: 1, current: 'drag.zip' });
+      cache.dispose();
     }, 30_000);
 
-    it('a file that is gone by the time of the drop is a 404 and no bar entry', async () => {
-      await ensureDragServer();
+    it('a file that is gone by the time it is asked for makes no copy and no bar entry', async () => {
+      const cache = new DragCache({ root: path.join(tmp, 'cache2') });
       const seen: ExplorerTransferProgress[] = [];
-      const made = registerDragDownload({
-        ownerId: 3,
-        open: async () => {
-          const info = await remoteStatFile(target, 'vanished.bin', deps);
-          if ('error' in info) return info;
-          startOutboundJob({ ownerId: 3, surfaceId: 's', name: info.name, bytesTotal: info.size, send: (p) => seen.push(p), onCancel: () => undefined });
-          throw new Error('unreachable');
-        },
-      }, 'vanished.bin');
-      expect((await pull(made!.url)).status).toBe(404);
+      cache.request(
+        'gone', 3,
+        { stat: () => remoteStatFile(target, 'vanished.bin', deps), read: (o, l) => remoteReadRange(target, 'vanished.bin', o, l, deps) },
+        (name, size, onCancel) => startOutboundJob({ ownerId: 3, surfaceId: 's', name, bytesTotal: size, send: (p) => seen.push(p), onCancel }),
+      );
+      await cache.settled('gone');
       expect(seen).toEqual([]);
+      expect(cache.peek('gone')).toBeUndefined();
     });
   });
 });

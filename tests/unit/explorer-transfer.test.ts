@@ -16,6 +16,7 @@ import {
   startTransfer,
   uniqueName,
 } from '../../src/main/explorer-transfer';
+import { configureExecTrace } from '../../src/main/exec-trace';
 import type { ExistingKind, PutOptions, PutResult, TransferBackend } from '../../src/main/explorer-transfer-backend';
 import type { ExplorerErrorCode, ExplorerListError, ExplorerTransferProgress } from '../../src/shared/types';
 
@@ -825,11 +826,12 @@ describe('progress for a file dragged out', () => {
     job.update(400);
     await vi.waitFor(() => expect(seen.at(-1)?.bytesDone).toBe(400));
     job.finish();
-    expect(seen.at(-1)).toMatchObject({ state: 'done', bytesDone: 1000, filesDone: 1, current: '' });
+    // A fetch that arrived keeps its name, so the bar can say which file is ready to drag.
+    expect(seen.at(-1)).toMatchObject({ state: 'done', bytesDone: 1000, filesDone: 1, current: 'report.pdf' });
     expect(activeTransferCount()).toBe(0);
   });
 
-  it('ends as cancelled, or failed with the reason, and says nothing more afterwards', () => {
+  it('ends as cancelled, or failed with the reason (and no name left), and says nothing more afterwards', () => {
     const cancelled = make();
     cancelled.job.finish('cancelled');
     expect(cancelled.seen.at(-1)?.state).toBe('cancelled');
@@ -874,5 +876,77 @@ describe('progress for a file dragged out', () => {
     await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
     expect(seen.every((p) => p.direction === 'in')).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('the trace line of a finished copy', () => {
+  let dir: string;
+  let lines: string[];
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-trace-'));
+    lines = [];
+    configureExecTrace(true, (line) => lines.push(line));
+  });
+  afterEach(() => {
+    configureExecTrace(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const drop = async (sources: string[]): Promise<void> => {
+    const backend = new MemoryBackend();
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources, backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+  };
+
+  it('says one dropped file is one source and one file — what a dropped .zip is', async () => {
+    const zip = path.join(dir, 'archive.zip');
+    fs.writeFileSync(zip, Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]));
+    await drop([zip]);
+    expect(lines[0]).toMatch(/^ssh-trace op=transfer dir=in sources=1 dirs=0 files=1 bytes=7 skipped=0 failed=0 state=done ms=\d+$/);
+  });
+
+  it('counts the folders and files under a dropped folder, which is how an unpacked drop shows', async () => {
+    fs.mkdirSync(path.join(dir, 'proj', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'proj', 'a.txt'), 'a');
+    fs.writeFileSync(path.join(dir, 'proj', 'sub', 'b.txt'), 'bb');
+    await drop([path.join(dir, 'proj')]);
+    expect(lines[0]).toContain('sources=1 dirs=2 files=2 bytes=3');
+  });
+
+  it('holds no path and no name', async () => {
+    const secret = path.join(dir, 'secret-name.zip');
+    fs.writeFileSync(secret, 'x');
+    await drop([secret]);
+    expect(lines.join('\n')).not.toMatch(/secret|wmux-trace|\/|\\/);
+  });
+
+  it('is written for a file dragged out as well, as going out', () => {
+    const job = startOutboundJob({ ownerId: 5, surfaceId: 's', name: 'out.bin', bytesTotal: 10, send: () => undefined, onCancel: () => undefined });
+    job.update(10);
+    job.finish();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/dir=out sources=1 dirs=0 files=1 bytes=10 skipped=0 failed=0 state=done/);
+  });
+
+  it('says cancelled and failed as such', () => {
+    const cancelled = startOutboundJob({ ownerId: 5, surfaceId: 's', name: 'a', bytesTotal: 1, send: () => undefined, onCancel: () => undefined });
+    cancelled.finish('cancelled');
+    const failed = startOutboundJob({ ownerId: 5, surfaceId: 's', name: 'b', bytesTotal: 1, send: () => undefined, onCancel: () => undefined });
+    failed.finish('ssh-unreachable');
+    expect(lines[0]).toContain('state=cancelled');
+    expect(lines[1]).toContain('state=failed');
+  });
+
+  it('writes nothing while tracing is off', async () => {
+    configureExecTrace(false);
+    const file = path.join(dir, 'q.txt');
+    fs.writeFileSync(file, 'q');
+    const backend = new MemoryBackend();
+    const seen: ExplorerTransferProgress[] = [];
+    await startTransfer({ ownerId: 5, surfaceId: 's', destRelPath: '', sources: [file], backend, send: (p) => seen.push(p) });
+    await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('done'));
+    expect(lines).toEqual([]);
   });
 });

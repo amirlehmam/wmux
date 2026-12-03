@@ -367,6 +367,8 @@ export const es: Translation = {
   'explorer.transfer.skip': 'Omitir',
   'explorer.transfer.applyAll': 'Hacer esto en todos los conflictos',
   'explorer.transfer.error.tooMany': 'Demasiados archivos para copiar a la vez',
+  'explorer.transfer.fetching': 'Obteniendo «{name}» para arrastrar · {size}',
+  'explorer.transfer.readyToDrag': '«{name}» está listo: arrástralo ahora',
   'code.error.not_found': 'Archivo no encontrado',
   'code.error.read_failed': 'No se pudo leer ese archivo',
   'code.error.not_granted': 'Abre este archivo desde el árbol antes de guardarlo',

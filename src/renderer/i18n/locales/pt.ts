@@ -403,6 +403,8 @@ export const pt: Translation = {
   'explorer.transfer.skip': 'Ignorar',
   'explorer.transfer.applyAll': 'Fazer isso em todos os conflitos',
   'explorer.transfer.error.tooMany': 'Arquivos demais para copiar de uma vez',
+  'explorer.transfer.fetching': 'Obtendo “{name}” para arrastar · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” está pronto: arraste agora',
   'code.error.not_found': 'Arquivo não encontrado',
   'code.error.read_failed': 'Não foi possível ler esse arquivo',
   'code.error.not_granted': 'Abra este arquivo pela árvore antes de salvá-lo',

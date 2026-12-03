@@ -47,6 +47,7 @@ const TRANSFER_KEYS: TranslationKey[] = [
   'explorer.transfer.cancelled', 'explorer.transfer.failed', 'explorer.transfer.cancel', 'explorer.transfer.dismiss',
   'explorer.transfer.exists', 'explorer.transfer.replace', 'explorer.transfer.keepBoth', 'explorer.transfer.skip',
   'explorer.transfer.applyAll', 'explorer.transfer.error.tooMany',
+  'explorer.transfer.fetching', 'explorer.transfer.readyToDrag',
 ];
 
 describe('explorer translations', () => {
@@ -96,6 +97,8 @@ describe('explorer translations', () => {
       'explorer.transfer.done': ['{count}'],
       'explorer.transfer.partial': ['{count}'],
       'explorer.transfer.exists': ['{name}'],
+      'explorer.transfer.fetching': ['{name}', '{size}'],
+      'explorer.transfer.readyToDrag': ['{name}'],
     };
     for (const lang of SUPPORTED_LANGUAGES) {
       for (const [key, placeholders] of Object.entries(needs)) {

@@ -377,6 +377,8 @@ export const ja: Translation = {
   'explorer.transfer.skip': 'スキップ',
   'explorer.transfer.applyAll': 'すべての競合に適用',
   'explorer.transfer.error.tooMany': '一度にコピーするファイルが多すぎます',
+  'explorer.transfer.fetching': 'ドラッグ用に「{name}」を取得中 · {size}',
+  'explorer.transfer.readyToDrag': '「{name}」の準備ができました。今すぐドラッグしてください',
   'code.error.not_found': 'ファイルが見つかりません',
   'code.error.read_failed': 'そのファイルを読み取れませんでした',
   'code.error.not_granted': '保存する前に、ツリーからこのファイルを開いてください',

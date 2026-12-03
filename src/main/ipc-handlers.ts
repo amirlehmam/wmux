@@ -55,7 +55,8 @@ import {
   readRemoteMarkdown,
   saveRemoteMarkdown,
 } from './ssh-markdown';
-import { remoteListDir, remoteReadRange, remoteStatFile } from './ssh-explorer';
+import { remoteListDir, remoteReadRange, remoteRelSegments, remoteStatFile } from './ssh-explorer';
+import { remoteFilePath } from './ssh-command';
 import {
   cancelTransfer,
   cancelTransfersOf,
@@ -65,12 +66,7 @@ import {
   startOutboundJob,
   startTransfer,
 } from './explorer-transfer';
-import {
-  ensureDragServer,
-  forgetDragDownloadsOf,
-  registerDragDownload,
-  startLocalDrag,
-} from './explorer-drag-out';
+import { DragCache, startLocalDrag } from './explorer-drag-out';
 import type { TransferBackend } from './explorer-transfer-backend';
 import {
   ownedRemoteTarget,
@@ -1696,7 +1692,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         // Nobody is left to answer a conflict or to see the result: stop what this window started.
         sender.once('destroyed', () => {
           cancelTransfersOf(sender.id);
-          forgetDragDownloadsOf(sender.id);
+          dragCache.forgetOwner(sender.id);
         });
       }
       return startTransfer({
@@ -1718,64 +1714,50 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       resolveTransferConflict(event.sender.id, jobId, action, applyToAll),
   );
 
-  // Dragging an entry out of the tree (explorer-drag-out.ts). A Windows or WSL entry is dragged by the
-  // OS from its own path, which comes from the jail and never from the window; an ssh file is named by a
-  // one-time loopback URL that the drop pulls, read from the host as it is written.
+  // Dragging an entry out of the tree (explorer-drag-out.ts). The OS drags files that exist here: a Windows
+  // or WSL entry is dragged from its own path, which comes from the jail and never from the window; an ssh
+  // file is first fetched into a private temp copy, behind the bar, and the drag that finds it ready goes
+  // out from that copy.
+  const dragCache = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
+  dragCache.sweepStale();
+  app.once('will-quit', () => dragCache.dispose());
   ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_START, async (event, surfaceId: unknown, relPath: unknown) => {
+    const sender = event.sender;
     try {
+      const target = await remoteTargetFor(surfaceId, sender);
+      if (target) {
+        const segments = remoteRelSegments(relPath);
+        if (!Array.isArray(segments) || segments.length === 0) return;
+        const answer = dragCache.request(
+          // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
+          `${sender.id}\0${remoteFilePath(target, segments)}`,
+          sender.id,
+          {
+            stat: () => remoteStatFile(target, relPath),
+            read: (offset, length) => remoteReadRange(target, relPath, offset, length),
+          },
+          (name, size, cancel) => startOutboundJob({
+            ownerId: sender.id,
+            surfaceId: surfaceId as string,
+            name,
+            bytesTotal: size,
+            send: (progress) => {
+              if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+            },
+            onCancel: cancel,
+          }),
+        );
+        // Not there yet: the fetch is under way and the bar says so; the next drag goes out from the copy.
+        if (answer.state === 'ready') startLocalDrag(sender, answer.path, getAppIcon()?.resize({ width: 32, height: 32 }));
+        return;
+      }
       // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
-      const resolved = await resolveExplorerPath(surfaceId, relPath, event.sender, 'any');
+      const resolved = await resolveExplorerPath(surfaceId, relPath, sender, 'any');
       if ('error' in resolved) return;
-      startLocalDrag(event.sender, resolved.abs, getAppIcon()?.resize({ width: 32, height: 32 }));
+      startLocalDrag(sender, resolved.abs, getAppIcon()?.resize({ width: 32, height: 32 }));
     } catch (err) {
       console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
     }
-  });
-  // The loopback server is started when an ssh workspace is shown, so that dragstart (which cannot wait)
-  // finds it listening.
-  ipcMain.handle(IPC_CHANNELS.EXPLORER_DRAG_PREPARE, async (event, surfaceId: unknown) => {
-    if (!ownsLiveSurface(surfaceId, event.sender)) return false;
-    try {
-      await ensureDragServer();
-      return true;
-    } catch (err) {
-      console.error('[explorer-drag] no loopback server:', err instanceof Error ? err.message : err);
-      return false;
-    }
-  });
-  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_URL, (event, surfaceId: unknown, relPath: unknown) => {
-    event.returnValue = null;
-    if (!ownsLiveSurface(surfaceId, event.sender) || typeof relPath !== 'string' || relPath === '') return;
-    const sender = event.sender;
-    const name = relPath.split('/').pop() ?? relPath;
-    event.returnValue = registerDragDownload({
-      ownerId: sender.id,
-      // Resolved when the drop asks for the file: the target, the file's size and its bytes all come from the
-      // host then, through the same route as a listing.
-      open: async (cancel) => {
-        const target = await remoteTargetFor(surfaceId, sender);
-        if (!target) return { error: 'Not a remote workspace', code: 'not_found' as const };
-        const info = await remoteStatFile(target, relPath);
-        if ('error' in info) return info;
-        const job = startOutboundJob({
-          ownerId: sender.id,
-          surfaceId,
-          name: info.name,
-          bytesTotal: info.size,
-          send: (progress) => {
-            if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
-          },
-          onCancel: cancel,
-        });
-        return {
-          name: info.name,
-          size: info.size,
-          read: (offset, length) => remoteReadRange(target, relPath, offset, length),
-          progress: job.update,
-          finish: job.finish,
-        };
-      },
-    }, name);
   });
 
   // OSC 7 (#378): a shell announcing its directory through its own output —

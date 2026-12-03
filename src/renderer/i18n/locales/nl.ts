@@ -366,6 +366,8 @@ export const nl: Translation = {
   'explorer.transfer.skip': 'Overslaan',
   'explorer.transfer.applyAll': 'Voor alle conflicten toepassen',
   'explorer.transfer.error.tooMany': 'Te veel bestanden om in één keer te kopiëren',
+  'explorer.transfer.fetching': '“{name}” wordt opgehaald om te slepen · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” is klaar: sleep het nu',
   'code.error.not_found': 'Bestand niet gevonden',
   'code.error.read_failed': 'Kan dat bestand niet lezen',
   'code.error.not_granted': 'Open dit bestand via de boom voordat je het opslaat',

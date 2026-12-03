@@ -366,6 +366,8 @@ export const sv: Translation = {
   'explorer.transfer.skip': 'Hoppa över',
   'explorer.transfer.applyAll': 'Gör detta för alla konflikter',
   'explorer.transfer.error.tooMany': 'För många filer att kopiera på en gång',
+  'explorer.transfer.fetching': 'Hämtar ”{name}” att dra ut · {size}',
+  'explorer.transfer.readyToDrag': '”{name}” är klar: dra ut den nu',
   'code.error.not_found': 'Filen hittades inte',
   'code.error.read_failed': 'Kunde inte läsa filen',
   'code.error.not_granted': 'Öppna filen från trädet innan du sparar den',

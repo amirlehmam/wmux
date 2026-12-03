@@ -46,6 +46,7 @@ import {
   remoteUploadMkdir,
 } from './ssh-explorer';
 import type { SshTarget } from './ssh-targets';
+import { traceTransfer } from './exec-trace';
 
 /** How often a window hears about a running job. */
 export const PROGRESS_INTERVAL_MS = 100;
@@ -129,6 +130,10 @@ interface Job {
   timer?: ReturnType<typeof setTimeout>;
   /** Called by a cancel, for a job whose copying is not run by this engine (a file dragged out). */
   onCancel?: () => void;
+  /** For the trace line: what was dropped and found, and when the job began. */
+  sources: number;
+  dirs: number;
+  startedAt: number;
 }
 
 const jobs = new Map<string, Job>();
@@ -179,6 +184,21 @@ function setState(job: Job, state: ExplorerTransferState): void {
   emit(job, true);
 }
 
+/** The one line a finished job leaves in the trace (numbers only; see `traceTransfer`). */
+function traceJob(job: Job): void {
+  traceTransfer({
+    dir: job.direction,
+    sources: job.sources,
+    dirs: job.dirs,
+    files: job.filesTotal,
+    bytes: job.bytesTotal,
+    skipped: job.skipped,
+    failed: job.failed,
+    state: job.state === 'cancelled' || job.state === 'failed' ? job.state : 'done',
+    ms: Date.now() - job.startedAt,
+  });
+}
+
 function throwIfCancelled(job: Job): void {
   if (job.abort.signal.aborted) throw new Cancelled();
 }
@@ -214,6 +234,7 @@ async function scanSource(job: Job, srcPath: string, name: string): Promise<Plan
     job.error ??= 'denied';
     return null;
   }
+  job.dirs++;
   const dir: PlanDir = { kind: 'dir', name, srcPath, children: [], files: 0, bytes: 0 };
   for (const child of names) {
     const node = await scanSource(job, path.join(srcPath, child), child);
@@ -415,6 +436,7 @@ async function runJob(job: Job, sources: string[], rootListing: Map<string, Exis
   } finally {
     job.backend.changed();
     jobs.delete(job.id);
+    traceJob(job);
   }
 }
 
@@ -466,6 +488,9 @@ export async function startTransfer(args: StartTransferArgs): Promise<ExplorerTr
     failed: 0,
     current: '',
     lastSent: 0,
+    sources: paths.length,
+    dirs: 0,
+    startedAt: Date.now(),
   };
   jobs.set(job.id, job);
   emit(job, true);
@@ -558,6 +583,9 @@ export function startOutboundJob(args: {
     current: args.name,
     lastSent: 0,
     onCancel: args.onCancel,
+    sources: 1,
+    dirs: 0,
+    startedAt: Date.now(),
   };
   jobs.set(job.id, job);
   emit(job, true);
@@ -571,7 +599,8 @@ export function startOutboundJob(args: {
     finish(error) {
       if (ended) return;
       ended = true;
-      job.current = '';
+      // A file that arrived keeps its name, so the bar can say which one is ready to drag.
+      if (error) job.current = '';
       if (error === 'cancelled') {
         job.state = 'cancelled';
       } else if (error) {
@@ -584,6 +613,7 @@ export function startOutboundJob(args: {
       }
       emit(job, true);
       jobs.delete(job.id);
+      traceJob(job);
     },
   };
 }

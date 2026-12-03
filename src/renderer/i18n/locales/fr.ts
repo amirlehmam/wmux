@@ -444,6 +444,8 @@ export const fr: Translation = {
   'explorer.transfer.skip': 'Ignorer',
   'explorer.transfer.applyAll': 'Appliquer à tous les conflits',
   'explorer.transfer.error.tooMany': 'Trop de fichiers à copier à la fois',
+  'explorer.transfer.fetching': 'Récupération de « {name} » pour le glisser · {size}',
+  'explorer.transfer.readyToDrag': '« {name} » est prêt : faites-le glisser maintenant',
   'code.error.not_found': 'Fichier introuvable',
   'code.error.read_failed': 'Impossible de lire ce fichier',
   'code.error.not_granted': 'Ouvrez ce fichier depuis l\'arborescence avant de l\'enregistrer',

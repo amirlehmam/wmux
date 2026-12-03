@@ -137,3 +137,34 @@ export function traceWorkerStop(reason: WorkerStopReason, ageMs: number, loc: Ex
   const age = Math.max(0, Math.round(ageMs / 1000));
   sink(`ssh-trace op=worker:stop loc=${loc} reason=${reason} age_s=${age}`, { op: 'worker:stop', loc, reason, age_s: age });
 }
+
+/** What a copy to or from the explorer ended as, in numbers only. */
+export interface TransferTrace {
+  /** `in` is a drop on the explorer, `out` a file dragged out of it. */
+  dir: 'in' | 'out';
+  /** The items the user dropped (a folder is one), as they reached main. */
+  sources: number;
+  /** Folders and files found under them. */
+  dirs: number;
+  files: number;
+  bytes: number;
+  skipped: number;
+  failed: number;
+  state: 'done' | 'cancelled' | 'failed';
+  ms: number;
+}
+
+/**
+ * One line when a copy ends. Counts only, like every other line here: no path, no name. It answers the
+ * question "what did the copy actually receive?" — a `.zip` dropped as one source is `sources=1 files=1`,
+ * and a count of files that does not match what was dropped says the items were already unpacked before
+ * they reached wmux.
+ */
+export function traceTransfer(t: TransferTrace): void {
+  if (!enabled) return;
+  const ms = Math.max(0, Math.round(t.ms));
+  sink(
+    `ssh-trace op=transfer dir=${t.dir} sources=${t.sources} dirs=${t.dirs} files=${t.files} bytes=${t.bytes} skipped=${t.skipped} failed=${t.failed} state=${t.state} ms=${ms}`,
+    { op: 'transfer', dir: t.dir, sources: t.sources, dirs: t.dirs, files: t.files, bytes: t.bytes, skipped: t.skipped, failed: t.failed, state: t.state, ms },
+  );
+}

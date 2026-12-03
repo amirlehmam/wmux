@@ -377,6 +377,8 @@ export const hi: Translation = {
   'explorer.transfer.skip': 'छोड़ें',
   'explorer.transfer.applyAll': 'सभी टकरावों पर यही करें',
   'explorer.transfer.error.tooMany': 'एक साथ कॉपी करने के लिए बहुत अधिक फ़ाइलें',
+  'explorer.transfer.fetching': 'खींचकर निकालने के लिए “{name}” लाया जा रहा है · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” तैयार है: अब इसे खींचकर निकालें',
   'code.error.not_found': 'फ़ाइल नहीं मिली',
   'code.error.read_failed': 'वह फ़ाइल पढ़ी नहीं जा सकी',
   'code.error.not_granted': 'सहेजने से पहले इस फ़ाइल को ट्री से खोलें',

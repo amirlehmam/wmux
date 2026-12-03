@@ -377,6 +377,8 @@ export const tr: Translation = {
   'explorer.transfer.skip': 'Atla',
   'explorer.transfer.applyAll': 'Tüm çakışmalar için uygula',
   'explorer.transfer.error.tooMany': 'Aynı anda kopyalanacak çok fazla dosya',
+  'explorer.transfer.fetching': '“{name}” sürüklemek için alınıyor · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” hazır: şimdi sürükleyin',
   'code.error.not_found': 'Dosya bulunamadı',
   'code.error.read_failed': 'Bu dosya okunamadı',
   'code.error.not_granted': 'Kaydetmeden önce bu dosyayı ağaçtan açın',

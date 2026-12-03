@@ -377,6 +377,8 @@ export const uk: Translation = {
   'explorer.transfer.skip': 'Пропустити',
   'explorer.transfer.applyAll': 'Застосувати до всіх конфліктів',
   'explorer.transfer.error.tooMany': 'Забагато файлів за раз',
+  'explorer.transfer.fetching': 'Отримання «{name}» для перетягування · {size}',
+  'explorer.transfer.readyToDrag': '«{name}» готовий: перетягніть його зараз',
   'code.error.not_found': 'Файл не знайдено',
   'code.error.read_failed': 'Не вдалося прочитати цей файл',
   'code.error.not_granted': 'Відкрийте цей файл із дерева перед збереженням',

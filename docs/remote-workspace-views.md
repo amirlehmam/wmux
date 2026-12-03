@@ -176,23 +176,21 @@ Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the
 
 ### Dragging entries out
 
-Rows of the folder view can be dragged out to Windows Explorer, the desktop or another app.
+Rows of the folder view can be dragged out to Windows Explorer, the desktop or another app. The operating system
+drags files that exist on this machine, so both kinds of entry become one:
 
-- **Windows and WSL folders**: the file or folder is already on this machine, so the window cancels its own drag
-  and main starts the operating system's drag from the entry's path (`webContents.startDrag`). The path comes from
-  `resolveInRoot`, never from the window, and a link is not draggable. A WSL folder is dragged from its share path.
-- **ssh workspaces**: files only. The drag carries a one-time `http://127.0.0.1:<port>/<token>/<name>` URL as its
-  `DownloadURL`, so the destination pulls the file when the drop lets go, and the bytes are read from the host (in
-  1 MiB `download` requests, `op=download` in the trace) while the destination writes them. Nothing is fetched until
-  then, and the bar shows the copy like any other, with a Cancel that ends the response. The loopback server answers
-  only `127.0.0.1`, only a request whose `Host` is its own address, and only a 256-bit token made for one drag and
-  forgotten after ten minutes or when its window closes; a token stands for a surface and a relative path and is
-  resolved through the same jailed ssh route as a listing when the file is asked for. A file that changes size under
-  the copy ends it as a broken connection, never as a complete file.
-- A folder of an ssh workspace cannot be dragged out: it would have to be unpacked on the host or sent as many
-  files, and a drag names exactly one.
-
-Not verified without Windows: that the destination honours `DownloadURL` for a drop from this Electron build.
+- **Windows and WSL folders**: the entry already is a file (or folder) here. The window cancels its own drag and
+  main starts the OS drag (`webContents.startDrag`) from the path `resolveInRoot` gives, never from one the window
+  named. A WSL folder is dragged from its share path. A link is not draggable.
+- **ssh workspaces** (files only): the first drag starts a fetch of the file into a private temp copy and the bar
+  shows it ("Getting … to drag out"), in 1 MiB `download` requests (`op=download` in the trace). When the bar says
+  the file is ready, the next drag goes out from the copy at once. A drag cannot wait for a download, and a drag that
+  has left the window is the operating system's, which does not ask for the file later, so nothing is fetched
+  "when the drop lets go". Copies live in `%TEMP%\wmux-drag\<random>\<safe name>`, one folder per fetch; they are
+  bounded (2 GB for a file, 4 GB in all, the one used longest ago goes first), trusted for five minutes (a file that
+  changed on the host is fetched again), refused if the file shrinks under the copy, removed with their window and
+  at quit, and a folder an earlier run left is cleared at the next start. Nothing listens on a port.
+- A folder of an ssh workspace cannot be dragged out: it would have to be fetched whole first.
 
 Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),
 every further chunk one more, a folder made for a dropped folder one. Dragging a file out costs one spawn to size it and one per 1 MiB piece.

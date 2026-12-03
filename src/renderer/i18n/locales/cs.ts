@@ -390,6 +390,8 @@ export const cs: Translation = {
   'explorer.transfer.skip': 'Přeskočit',
   'explorer.transfer.applyAll': 'Použít pro všechny konflikty',
   'explorer.transfer.error.tooMany': 'Příliš mnoho souborů najednou',
+  'explorer.transfer.fetching': 'Stahuje se „{name}“ k přetažení · {size}',
+  'explorer.transfer.readyToDrag': '„{name}“ je připraven: přetáhněte ho nyní',
   'code.error.not_found': 'Soubor nenalezen',
   'code.error.read_failed': 'Tento soubor se nepodařilo přečíst',
   'code.error.not_granted': 'Před uložením otevřete tento soubor ze stromu',

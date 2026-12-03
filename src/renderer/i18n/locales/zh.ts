@@ -362,6 +362,8 @@ export const zh: Translation = {
   'explorer.transfer.skip': '跳过',
   'explorer.transfer.applyAll': '对所有冲突执行此操作',
   'explorer.transfer.error.tooMany': '一次复制的文件过多',
+  'explorer.transfer.fetching': '正在获取“{name}”以便拖出 · {size}',
+  'explorer.transfer.readyToDrag': '“{name}”已就绪：现在可以拖出',
   'code.error.not_found': '未找到文件',
   'code.error.read_failed': '无法读取该文件',
   'code.error.not_granted': '保存前请先从文件树中打开此文件',

@@ -519,18 +519,12 @@ contextBridge.exposeInMainWorld('wmux', {
     // file of this machine anywhere the explorer reaches. Resolves at once with a
     // job id (or the reason nothing started); the copy itself reports through
     // `onTransferProgress`.
-    // Dragging an entry OUT of the tree. `start` hands a Windows or WSL entry to the OS to drag from its own
-    // path (main resolves it through the jail from the surface and the relative path). `url` is for an ssh
-    // file: a one-time loopback URL for the drag's `DownloadURL`, so the drop pulls the file from the host;
-    // synchronous because a drag cannot wait, null when there is none. `prepare` starts the loopback server
-    // ahead of the first drag.
+    // Dragging an entry OUT of the tree. A surface and a RELATIVE path: main resolves it through the jail (a
+    // Windows or WSL entry, dragged by the OS from where it is) or fetches it from the host first (an ssh
+    // file, dragged from a temp copy once the bar says it is ready).
     drag: {
       start: (surfaceId: string, relPath: string): void =>
         ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath),
-      url: (surfaceId: string, relPath: string): { url: string } | null =>
-        ipcRenderer.sendSync(IPC_CHANNELS.EXPLORER_DRAG_URL, surfaceId, relPath) as { url: string } | null,
-      prepare: (surfaceId: string): Promise<boolean> =>
-        ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_DRAG_PREPARE, surfaceId),
     },
     transfer: {
       start: (surfaceId: string, destRelPath: string, files: File[]): Promise<ExplorerTransferStart> => {

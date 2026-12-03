@@ -383,6 +383,8 @@ export const ko: Translation = {
   'explorer.transfer.skip': '건너뛰기',
   'explorer.transfer.applyAll': '모든 충돌에 적용',
   'explorer.transfer.error.tooMany': '한 번에 복사할 파일이 너무 많습니다',
+  'explorer.transfer.fetching': '끌어내기 위해 “{name}” 가져오는 중 · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” 준비 완료: 지금 끌어내세요',
   'code.error.not_found': '파일을 찾을 수 없습니다',
   'code.error.read_failed': '파일을 읽을 수 없습니다',
   'code.error.not_granted': '저장하기 전에 트리에서 이 파일을 여세요',

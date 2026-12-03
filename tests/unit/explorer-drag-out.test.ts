@@ -1,17 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as crypto from 'crypto';
-import * as http from 'http';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
-  MAX_TOKENS,
-  SEND_CHUNK_BYTES,
-  TOKEN_TTL_MS,
-  ensureDragServer,
-  forgetDragDownloadsOf,
-  registerDragDownload,
+  DragCache,
+  FETCH_CHUNK_BYTES,
+  STALE_AFTER_MS,
   startLocalDrag,
-  stopDragServer,
-  type DragDownload,
-  type OpenedDragFile,
+  type DragCacheOptions,
+  type FetchProgress,
+  type FetchSource,
 } from '../../src/main/explorer-drag-out';
 import type { ExplorerErrorCode, ExplorerListError } from '../../src/shared/types';
 
@@ -33,258 +32,313 @@ describe('startLocalDrag', () => {
     const startDrag = vi.fn(() => { throw new Error('refused for C:\\Users\\someone\\secret'); });
     expect(startLocalDrag({ startDrag }, '/x', {})).toBe(false);
     expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0][1])).not.toContain('secret');
     log.mockRestore();
   });
 });
 
-interface Got { status: number; headers: http.IncomingHttpHeaders; body: Buffer; closedEarly: boolean }
+describe('the cache that makes an ssh file draggable', () => {
+  let root: string;
+  let clock: number;
 
-function request(port: number, path: string, over: Partial<http.RequestOptions> = {}): Promise<Got> {
-  return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path, method: 'GET', ...over }, (res) => {
-      const parts: Buffer[] = [];
-      let closedEarly = true;
-      res.on('data', (c: Buffer) => parts.push(c));
-      res.on('end', () => { closedEarly = false; });
-      res.on('close', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts), closedEarly }));
-      res.on('error', () => undefined);
-    });
-    req.on('error', reject);
-    req.end();
-  });
-}
-
-const urlPort = (url: string): number => Number(new URL(url).port);
-const urlPath = (url: string): string => new URL(url).pathname;
-
-function fileOf(content: Buffer, over: Partial<OpenedDragFile> = {}): OpenedDragFile & { calls: { progress: number[]; finish: unknown[] } } {
-  const calls = { progress: [] as number[], finish: [] as unknown[] };
-  return {
-    name: 'data.bin',
-    size: content.length,
-    read: async (offset, length) => content.subarray(offset, offset + length),
-    progress: (n) => calls.progress.push(n),
-    finish: (e) => calls.finish.push(e),
-    calls,
-    ...over,
-  };
-}
-
-describe('the loopback drag server', () => {
   beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-dragcache-'));
+    clock = 1_000_000;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
-  afterEach(async () => {
-    vi.useRealTimers();
+  afterEach(() => {
     vi.restoreAllMocks();
-    await stopDragServer();
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const register = async (open: DragDownload['open'], ownerId = 1, name = 'data.bin'): Promise<string> => {
-    await ensureDragServer();
-    const made = registerDragDownload({ ownerId, open }, name);
-    if (!made) throw new Error('no url');
-    return made.url;
+  const cache = (over: Partial<DragCacheOptions> = {}): DragCache =>
+    new DragCache({ root, now: () => clock, ...over });
+
+  interface Jobs { started: Array<{ name: string; size: number }>; updates: number[]; finished: unknown[]; cancel?: () => void }
+  const jobs = (): Jobs & { start: (name: string, size: number, cancel: () => void) => FetchProgress } => {
+    const j: Jobs = { started: [], updates: [], finished: [] };
+    return Object.assign(j, {
+      start: (name: string, size: number, cancel: () => void): FetchProgress => {
+        j.started.push({ name, size });
+        j.cancel = cancel;
+        return { update: (n) => j.updates.push(n), finish: (e) => j.finished.push(e) };
+      },
+    });
   };
 
-  it('has no URL to give before it is listening — a drag cannot wait for one', () => {
-    expect(registerDragDownload({ ownerId: 1, open: async () => fileOf(Buffer.alloc(0)) }, 'a')).toBeNull();
+  const source = (content: Buffer, over: Partial<FetchSource> & { name?: string } = {}): FetchSource & { reads: number; stats: number } => {
+    const s = {
+      reads: 0,
+      stats: 0,
+      stat: async () => { s.stats++; return { name: over.name ?? 'data.bin', size: content.length, mtimeMs: 1 }; },
+      read: async (offset: number, length: number) => { s.reads++; return content.subarray(offset, offset + length); },
+    };
+    return Object.assign(s, over.stat ? { stat: over.stat } : {}, over.read ? { read: over.read } : {});
+  };
+
+  const ready = async (c: DragCache, key: string): Promise<string> => {
+    await c.settled(key);
+    const hit = c.peek(key);
+    if (!hit) throw new Error('not ready');
+    return hit.path;
+  };
+
+  it('starts a fetch and answers fetching; the next ask, once it ended, is the copy to drag', async () => {
+    const c = cache();
+    const j = jobs();
+    const content = Buffer.from('hello');
+    expect(c.request('k', 1, source(content), j.start)).toEqual({ state: 'fetching' });
+    const file = await ready(c, 'k');
+    expect(fs.readFileSync(file).equals(content)).toBe(true);
+    expect(c.request('k', 1, source(content), j.start)).toEqual({ state: 'ready', path: file });
+    expect(j.started).toEqual([{ name: 'data.bin', size: 5 }]);
+    expect(j.finished).toEqual([undefined]);
   });
 
-  it('listens on the loopback address only, on one port however often it is asked', async () => {
-    const port = await ensureDragServer();
-    expect(await ensureDragServer()).toBe(port);
-    expect(port).toBeGreaterThan(0);
-    const url = await register(async () => fileOf(Buffer.alloc(0)));
-    expect(new URL(url).hostname).toBe('127.0.0.1');
-    expect(urlPort(url)).toBe(port);
-  });
-
-  it('gives the bytes exactly, in pieces, with the length and the name the destination needs', async () => {
-    const content = crypto.randomBytes(SEND_CHUNK_BYTES * 2 + 4321);
-    const file = fileOf(content);
-    const url = await register(async () => file);
-    const got = await request(urlPort(url), urlPath(url));
-    expect(got.status).toBe(200);
-    expect(got.body.equals(content)).toBe(true);
-    expect(got.headers['content-length']).toBe(String(content.length));
-    expect(got.headers['content-type']).toBe('application/octet-stream');
-    expect(got.headers['content-disposition']).toBe("attachment; filename*=UTF-8''data.bin");
-    expect(got.headers['cache-control']).toBe('no-store');
-    expect(file.calls.progress).toEqual([SEND_CHUNK_BYTES, SEND_CHUNK_BYTES * 2, content.length]);
-    expect(file.calls.finish).toEqual([undefined]);
+  it('copies a file of several pieces exactly, reporting each', async () => {
+    const c = cache();
+    const j = jobs();
+    const content = crypto.randomBytes(FETCH_CHUNK_BYTES * 2 + 123);
+    c.request('k', 1, source(content), j.start);
+    const file = await ready(c, 'k');
+    expect(fs.readFileSync(file).equals(content)).toBe(true);
+    expect(j.updates).toEqual([FETCH_CHUNK_BYTES, FETCH_CHUNK_BYTES * 2, content.length]);
   }, 30_000);
 
-  it('serves an empty file', async () => {
-    const file = fileOf(Buffer.alloc(0));
-    const url = await register(async () => file);
-    const got = await request(urlPort(url), urlPath(url));
-    expect(got.status).toBe(200);
-    expect(got.body.length).toBe(0);
-    expect(file.calls.finish).toEqual([undefined]);
+  it('copies an empty file', async () => {
+    const c = cache();
+    c.request('k', 1, source(Buffer.alloc(0)), jobs().start);
+    expect(fs.statSync(await ready(c, 'k')).size).toBe(0);
   });
 
-  it('names the file by what Windows takes, in the URL and in the response', async () => {
-    const url = await register(async () => fileOf(Buffer.from('x'), { name: 'a:b?.txt' }), 1, 'a:b?.txt');
-    expect(urlPath(url)).toMatch(/\/a_b_\.txt$/);
-    const got = await request(urlPort(url), urlPath(url));
-    expect(got.status).toBe(200);
+  it('is one fetch however often the same file is asked for while it runs', async () => {
+    const c = cache();
+    const src = source(Buffer.from('x'));
+    const j = jobs();
+    for (let i = 0; i < 5; i++) expect(c.request('k', 1, src, j.start)).toEqual({ state: 'fetching' });
+    await c.settled('k');
+    expect(src.stats).toBe(1);
+    expect(j.started).toHaveLength(1);
   });
 
-  it('answers a HEAD without sending a body', async () => {
-    const file = fileOf(Buffer.from('hello'));
-    const url = await register(async () => file);
-    const got = await request(urlPort(url), urlPath(url), { method: 'HEAD' });
-    expect(got.status).toBe(200);
-    expect(got.headers['content-length']).toBe('5');
-    expect(got.body.length).toBe(0);
-    expect(file.calls.finish).toEqual([undefined]);
-  });
-
-  it('serves the same drag again, as a destination that asks twice needs', async () => {
-    const url = await register(async () => fileOf(Buffer.from('twice')));
-    expect((await request(urlPort(url), urlPath(url))).body.toString()).toBe('twice');
-    expect((await request(urlPort(url), urlPath(url))).body.toString()).toBe('twice');
-  });
-
-  it('refuses what is not its own: another Host, another method, an unknown or malformed token', async () => {
-    const url = await register(async () => fileOf(Buffer.from('secret')));
-    const port = urlPort(url);
-    expect((await request(port, urlPath(url), { headers: { Host: `evil.example:${port}` } })).status).toBe(421);
-    expect((await request(port, urlPath(url), { headers: { Host: 'localhost' } })).status).toBe(421);
-    expect((await request(port, urlPath(url), { method: 'POST' })).status).toBe(405);
-    expect((await request(port, urlPath(url), { method: 'DELETE' })).status).toBe(405);
-    expect((await request(port, `/${'0'.repeat(64)}/x`)).status).toBe(404);
-    expect((await request(port, '/')).status).toBe(404);
-    expect((await request(port, '/short/x')).status).toBe(404);
-    expect((await request(port, `${urlPath(url).replace(/\/[^/]*$/, '')}`)).status).toBe(404);
-    expect((await request(port, `/../${urlPath(url).slice(1)}`)).status).toBe(404);
-  });
-
-  it('answers not found when the file is not there, and a bad gateway for any other refusal', async () => {
-    const gone = await register(async () => ({ error: 'gone', code: 'not_found' } as ExplorerListError));
-    expect((await request(urlPort(gone), urlPath(gone))).status).toBe(404);
-    const down = await register(async () => ({ error: 'down', code: 'ssh-unreachable' } as ExplorerListError));
-    expect((await request(urlPort(down), urlPath(down))).status).toBe(502);
-  });
-
-  it('breaks the connection, and says why, when a read fails part way — the length was already promised', async () => {
-    const content = crypto.randomBytes(SEND_CHUNK_BYTES * 2);
-    let reads = 0;
-    const file = fileOf(content, {
-      read: async (offset, length) => (++reads === 2 ? { error: 'down', code: 'ssh-unreachable' as ExplorerErrorCode } : content.subarray(offset, offset + length)),
-    });
-    const url = await register(async () => file);
-    const got = await request(urlPort(url), urlPath(url)).catch(() => null);
-    if (got) {
-      expect(got.closedEarly).toBe(true);
-      expect(got.body.length).toBeLessThan(content.length);
+  it('keeps every copy under its own root, named for what Windows takes, whatever the host called it', async () => {
+    const c = cache();
+    for (const name of ['../../escape.txt', 'a:b?.txt', '..', 'x/y\\z', 'nul.']) {
+      const key = `k-${name}`;
+      c.request(key, 1, source(Buffer.from('x'), { name }), jobs().start);
+      const file = await ready(c, key);
+      expect(path.dirname(path.dirname(file)), name).toBe(root);
+      expect(path.basename(file), name).not.toMatch(/[<>:"/\\|?*]/);
     }
-    await vi.waitFor(() => expect(file.calls.finish).toEqual(['ssh-unreachable']));
-  }, 30_000);
-
-  it('treats a read that comes back short (the file shrank) as a failed copy, not a complete one', async () => {
-    const file = fileOf(Buffer.alloc(100), { read: async () => Buffer.alloc(10) });
-    const url = await register(async () => file);
-    const got = await request(urlPort(url), urlPath(url)).catch(() => null);
-    if (got) expect(got.closedEarly).toBe(true);
-    await vi.waitFor(() => expect(file.calls.finish).toEqual(['read_failed']));
+    expect(fs.existsSync(path.join(path.dirname(root), 'escape.txt'))).toBe(false);
   });
 
-  it('stops reading when the destination gives up, and reports a cancel', async () => {
-    const content = Buffer.alloc(SEND_CHUNK_BYTES * 8, 1);
+  it('gives each fetch its own folder, so two files of the same name do not meet', async () => {
+    const c = cache();
+    c.request('a', 1, source(Buffer.from('first'), { name: 'same.txt' }), jobs().start);
+    c.request('b', 1, source(Buffer.from('second'), { name: 'same.txt' }), jobs().start);
+    const [a, b] = [await ready(c, 'a'), await ready(c, 'b')];
+    expect(a).not.toBe(b);
+    expect(fs.readFileSync(a, 'utf8')).toBe('first');
+    expect(fs.readFileSync(b, 'utf8')).toBe('second');
+  });
+
+  it('makes no entry, no folder and no bar line for a file that cannot be sized, and tries again next time', async () => {
+    const c = cache();
+    const j = jobs();
+    let calls = 0;
+    const flaky = source(Buffer.from('ok'), {
+      stat: async () => (++calls === 1 ? ({ error: 'down', code: 'ssh-unreachable' } as ExplorerListError) : { name: 'a.txt', size: 2, mtimeMs: 1 }),
+    });
+    c.request('k', 1, flaky, j.start);
+    await c.settled('k');
+    expect(j.started).toEqual([]);
+    expect(fs.readdirSync(root)).toEqual([]);
+    c.request('k', 1, flaky, j.start);
+    expect(fs.readFileSync(await ready(c, 'k'), 'utf8')).toBe('ok');
+  });
+
+  it('refuses a file larger than the limit, tells the bar, and writes nothing', async () => {
+    const c = cache({ maxFileBytes: 4 });
+    const j = jobs();
+    c.request('k', 1, source(Buffer.alloc(10)), j.start);
+    await c.settled('k');
+    expect(j.finished).toEqual(['too_large']);
+    expect(fs.readdirSync(root)).toEqual([]);
+    expect(c.peek('k')).toBeUndefined();
+  });
+
+  it('removes a half-fetched copy when a read fails, says why, and starts clean next time', async () => {
+    const c = cache();
+    const j = jobs();
+    const content = crypto.randomBytes(FETCH_CHUNK_BYTES * 2);
+    let reads = 0;
+    const failing = source(content, {
+      read: async (offset, length) => (++reads === 2 ? ({ error: 'down', code: 'ssh-unreachable' as ExplorerErrorCode }) : content.subarray(offset, offset + length)),
+    });
+    c.request('k', 1, failing, j.start);
+    await c.settled('k');
+    expect(j.finished).toEqual(['ssh-unreachable']);
+    expect(fs.readdirSync(root)).toEqual([]);
+    expect(c.peek('k')).toBeUndefined();
+    c.request('k', 1, source(content), j.start);
+    expect(fs.readFileSync(await ready(c, 'k')).equals(content)).toBe(true);
+  }, 30_000);
+
+  it('does not offer a file that shrank while it was copied', async () => {
+    const c = cache();
+    const j = jobs();
+    const shrinking = source(Buffer.alloc(100), { read: async () => Buffer.alloc(10) });
+    c.request('k', 1, shrinking, j.start);
+    await c.settled('k');
+    expect(j.finished).toEqual(['read_failed']);
+    expect(fs.readdirSync(root)).toEqual([]);
+  });
+
+  it('stops at a Cancel in the bar, removes what it had, and says cancelled', async () => {
+    const c = cache();
+    const j = jobs();
+    const content = Buffer.alloc(FETCH_CHUNK_BYTES * 4, 1);
     let reads = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const file = fileOf(content, {
+    const slow = source(content, {
       read: async (offset, length) => {
-        reads++;
-        if (reads === 2) await gate;
+        if (++reads === 2) await gate;
         return content.subarray(offset, offset + length);
       },
     });
-    const url = await register(async () => file);
-    const req = http.get({ host: '127.0.0.1', port: urlPort(url), path: urlPath(url) }, (res) => {
-      res.once('data', () => req.destroy());
-      res.on('error', () => undefined);
-    });
-    req.on('error', () => undefined);
+    c.request('k', 1, slow, j.start);
     await vi.waitFor(() => expect(reads).toBe(2));
-    // give the server a moment to see the socket close before the read it is waiting on returns
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    j.cancel?.();
     release();
-    await vi.waitFor(() => expect(file.calls.finish).toEqual(['cancelled']));
+    await c.settled('k');
+    expect(j.finished).toEqual(['cancelled']);
     expect(reads).toBe(2);
+    expect(fs.readdirSync(root)).toEqual([]);
+    expect(c.peek('k')).toBeUndefined();
   }, 30_000);
 
-  it('a Cancel in the bar ends the response in progress', async () => {
-    const content = Buffer.alloc(SEND_CHUNK_BYTES * 8, 1);
-    let cancel: (() => void) | undefined;
-    const file = fileOf(content, {
-      read: async (offset, length) => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        return content.subarray(offset, offset + length);
+  it('does not trust a copy past its time: the file may have changed on the host', async () => {
+    const c = cache({ ttlMs: 1000 });
+    const j = jobs();
+    c.request('k', 1, source(Buffer.from('old')), j.start);
+    const file = await ready(c, 'k');
+    clock += 999;
+    expect(c.peek('k')?.path).toBe(file);
+    clock += 2;
+    expect(c.peek('k')).toBeUndefined();
+    expect(fs.existsSync(file)).toBe(false);
+    expect(c.request('k', 1, source(Buffer.from('new')), j.start)).toEqual({ state: 'fetching' });
+    expect(fs.readFileSync(await ready(c, 'k'), 'utf8')).toBe('new');
+  });
+
+  it('fetches again when the copy was moved away by a drop onto the same drive', async () => {
+    const c = cache();
+    const j = jobs();
+    c.request('k', 1, source(Buffer.from('v1')), j.start);
+    fs.rmSync(path.dirname(await ready(c, 'k')), { recursive: true });
+    expect(c.peek('k')).toBeUndefined();
+    expect(c.request('k', 1, source(Buffer.from('v1')), j.start)).toEqual({ state: 'fetching' });
+    await c.settled('k');
+    expect(j.started).toHaveLength(2);
+  });
+
+  it('removes the copy used longest ago to make room, and never one still being fetched', async () => {
+    const c = cache({ maxTotalBytes: 10 });
+    c.request('a', 1, source(Buffer.alloc(6, 1)), jobs().start);
+    await ready(c, 'a');
+    clock += 10;
+    c.request('b', 1, source(Buffer.alloc(3, 2)), jobs().start);
+    await ready(c, 'b');
+    clock += 10;
+    c.peek('a');
+    clock += 10;
+    c.request('c', 1, source(Buffer.alloc(4, 3)), jobs().start);
+    await ready(c, 'c');
+    expect(c.peek('b')).toBeUndefined();
+    expect(c.peek('a')).toBeDefined();
+    expect(c.totalBytes()).toBeLessThanOrEqual(10);
+  });
+
+  it("takes a closed window's copies away and stops its fetches, and only that window's", async () => {
+    const c = cache();
+    const mine = jobs();
+    c.request('mine', 1, source(Buffer.from('m')), mine.start);
+    c.request('theirs', 2, source(Buffer.from('t')), jobs().start);
+    await c.settled('mine');
+    await c.settled('theirs');
+    const theirs = c.peek('theirs')!.path;
+    c.forgetOwner(1);
+    expect(c.peek('mine')).toBeUndefined();
+    expect(c.peek('theirs')?.path).toBe(theirs);
+    expect(fs.readdirSync(root)).toHaveLength(1);
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = jobs();
+    c.request('slow', 1, source(Buffer.alloc(FETCH_CHUNK_BYTES * 2), { read: async (o, l) => { await gate; return Buffer.alloc(l); } }), slow.start);
+    await vi.waitFor(() => expect(slow.started).toHaveLength(1));
+    c.forgetOwner(1);
+    release();
+    await c.settled('slow');
+    expect(slow.finished).toEqual(['cancelled']);
+    expect(fs.readdirSync(root)).toHaveLength(1);
+  }, 30_000);
+
+  it('removes every copy at quit', async () => {
+    const c = cache();
+    c.request('a', 1, source(Buffer.from('a')), jobs().start);
+    c.request('b', 2, source(Buffer.from('b')), jobs().start);
+    await c.settled('a');
+    await c.settled('b');
+    c.dispose();
+    expect(fs.readdirSync(root)).toEqual([]);
+  });
+
+  it('runs no more fetches at once than it is allowed', async () => {
+    const c = cache({ concurrency: 2 });
+    let live = 0;
+    let peak = 0;
+    const counting = (): FetchSource => ({
+      stat: async () => ({ name: 'f', size: 1, mtimeMs: 1 }),
+      read: async (_o, l) => {
+        live++;
+        peak = Math.max(peak, live);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        live--;
+        return Buffer.alloc(l);
       },
     });
-    const url = await register(async (c) => { cancel = c; return file; });
-    const pending = request(urlPort(url), urlPath(url)).catch(() => null);
-    await vi.waitFor(() => expect(cancel).toBeDefined());
-    cancel?.();
-    const got = await pending;
-    if (got) expect(got.closedEarly).toBe(true);
-    await vi.waitFor(() => expect(file.calls.finish).toEqual(['cancelled']));
-  }, 30_000);
-
-  it('a drop that gives up while the file is still being looked up sends nothing', async () => {
-    let open!: (file: OpenedDragFile) => void;
-    const file = fileOf(Buffer.from('late'));
-    const url = await register(() => new Promise<OpenedDragFile>((resolve) => { open = resolve; }));
-    const req = http.get({ host: '127.0.0.1', port: urlPort(url), path: urlPath(url) }, () => undefined);
-    req.on('error', () => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    req.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    open(file);
-    await vi.waitFor(() => expect(file.calls.finish).toEqual(['cancelled']));
-    expect(file.calls.progress).toEqual([]);
+    for (const key of ['a', 'b', 'c', 'd', 'e']) c.request(key, 1, counting(), jobs().start);
+    for (const key of ['a', 'b', 'c', 'd', 'e']) await c.settled(key);
+    expect(peak).toBe(2);
+    expect(['a', 'b', 'c', 'd', 'e'].every((k) => c.peek(k))).toBe(true);
   });
 
-  it('forgets a token after its time, and a window\'s tokens when the window goes', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const mine = await register(async () => fileOf(Buffer.from('mine')), 1);
-    const theirs = await register(async () => fileOf(Buffer.from('theirs')), 2);
-    const port = urlPort(mine);
-    forgetDragDownloadsOf(1);
-    expect((await request(port, urlPath(mine))).status).toBe(404);
-    expect((await request(port, urlPath(theirs))).status).toBe(200);
-    vi.setSystemTime(Date.now() + TOKEN_TTL_MS + 1);
-    expect((await request(port, urlPath(theirs))).status).toBe(404);
+  it('clears out folders an earlier run left, once they are old, and nothing else', () => {
+    const c = cache();
+    const stale = path.join(root, 'a'.repeat(32));
+    const fresh = path.join(root, 'b'.repeat(32));
+    const stranger = path.join(root, 'not-ours');
+    for (const dir of [stale, fresh, stranger]) fs.mkdirSync(dir);
+    const old = new Date(Date.now() - STALE_AFTER_MS - 60_000);
+    fs.utimesSync(stale, old, old);
+    fs.utimesSync(stranger, old, old);
+    clock = Date.now();
+    c.sweepStale();
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.existsSync(stranger)).toBe(true);
   });
 
-  it('will not hand out more tokens than a person could drag', async () => {
-    await ensureDragServer();
-    for (let i = 0; i < MAX_TOKENS; i++) {
-      expect(registerDragDownload({ ownerId: 1, open: async () => fileOf(Buffer.alloc(0)) }, 'a')).not.toBeNull();
-    }
-    expect(registerDragDownload({ ownerId: 1, open: async () => fileOf(Buffer.alloc(0)) }, 'a')).toBeNull();
-    forgetDragDownloadsOf(1);
-    expect(registerDragDownload({ ownerId: 1, open: async () => fileOf(Buffer.alloc(0)) }, 'a')).not.toBeNull();
+  it('sweeps nothing, and does not mind, when there is no root yet', () => {
+    fs.rmSync(root, { recursive: true });
+    expect(() => cache().sweepStale()).not.toThrow();
   });
 
-  it('survives an opener that throws: a server error for that request, and the server goes on', async () => {
-    const bad = await register(async () => { throw new Error('boom'); });
-    const got = await request(urlPort(bad), urlPath(bad)).catch(() => null);
-    if (got) expect(got.status === 500 || got.closedEarly).toBe(true);
-    const good = await register(async () => fileOf(Buffer.from('ok')));
-    expect((await request(urlPort(good), urlPath(good))).body.toString()).toBe('ok');
-  });
-
-  it('is restartable after it is stopped', async () => {
-    const first = await ensureDragServer();
-    await stopDragServer();
-    expect(registerDragDownload({ ownerId: 1, open: async () => fileOf(Buffer.alloc(0)) }, 'a')).toBeNull();
-    const second = await ensureDragServer();
-    expect(second).toBeGreaterThan(0);
-    expect(first).toBeGreaterThan(0);
+  it("listens on no port: nothing but this machine's own files is dragged", () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/explorer-drag-out.ts'), 'utf8');
+    expect(source).not.toMatch(/createServer|\.listen\(|from 'http'|from 'net'/);
   });
 });

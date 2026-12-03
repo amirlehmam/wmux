@@ -12,7 +12,7 @@ import {
   type CachedTree, type ExplorerRow, type ExplorerTreeCache, type ExplorerTreeState, type StickyRoot,
 } from './explorer-state';
 import { explorerErrorKey } from './explorer-errors';
-import { canDragOut, carriesFiles, dragFileName, dropTargetFor } from './explorer-transfer-state';
+import { canDragOut, carriesFiles, dropTargetFor } from './explorer-transfer-state';
 import { useExplorerTransfers } from './use-explorer-transfers';
 import { ExplorerTransferBar } from './ExplorerTransferBar';
 import { ExplorerTree } from './ExplorerTree';
@@ -433,38 +433,24 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
   }, [dropEnabled, dropDestination, transfers]);
 
   // ─── Dragging entries out ───────────────────────────────────────────────────
-  // A Windows or WSL entry is a file on this machine: the drag is cancelled here and main starts the OS's own
-  // drag from its path (the jail resolves it; this names only the surface and the relative path). An ssh
-  // file is not here at all: its drag carries a one-time loopback URL as `DownloadURL`, and the drop pulls
-  // the file from the host while it is written — no waiting for a download before the drag can begin.
+  // The OS drags files that exist on this machine, so the browser's own drag is cancelled here and main is
+  // asked to start the OS one (it names the file from the surface and the relative path; this sends nothing
+  // else). A Windows or WSL entry is already a file. An ssh file is not: the first drag starts its fetch into
+  // a private copy, the bar shows it, and the drag that comes after it is ready goes out at once.
   const dragOut = useMemo(() => (surfaceId && !error ? {
     canDrag: (row: ExplorerRow) => canDragOut(row, rootRemote),
     onDragStart: (row: ExplorerRow, e: React.DragEvent) => {
+      e.preventDefault();
       const drag = window.wmux?.explorer?.drag;
       if (!drag) {
         // A preload built before this existed (`npm run dev` does not rebuild main or preload): say so
         // rather than leave a drag that silently does nothing.
         console.warn('[explorer] dragging out needs a current preload: run `npm run build:main` and restart');
-        e.preventDefault();
         return;
       }
-      if (!rootRemote) {
-        e.preventDefault();
-        drag.start(surfaceId, row.relPath);
-        return;
-      }
-      const prepared = drag.url(surfaceId, row.relPath);
-      if (!prepared) { e.preventDefault(); return; }
-      e.dataTransfer.effectAllowed = 'copy';
-      e.dataTransfer.setData('DownloadURL', `application/octet-stream:${dragFileName(row.entry.name)}:${prepared.url}`);
+      drag.start(surfaceId, row.relPath);
     },
   } : undefined), [surfaceId, error, rootRemote]);
-
-  // The loopback server behind an ssh drag starts when such a workspace is shown, so that a drag, which
-  // cannot wait, finds it listening.
-  useEffect(() => {
-    if (rootRemote && surfaceId) void window.wmux?.explorer?.drag?.prepare(surfaceId);
-  }, [rootRemote, surfaceId]);
 
   // Hovering a closed folder opens it, so a drop can go to something below it.
   const rowsRef = useRef(rows);

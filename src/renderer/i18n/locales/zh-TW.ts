@@ -435,6 +435,8 @@ export const zhTW: Translation = {
   'explorer.transfer.skip': '略過',
   'explorer.transfer.applyAll': '對所有衝突套用',
   'explorer.transfer.error.tooMany': '一次複製的檔案過多',
+  'explorer.transfer.fetching': '正在取得「{name}」以便拖出 · {size}',
+  'explorer.transfer.readyToDrag': '「{name}」已就緒：現在可以拖出',
   'code.error.not_found': '找不到檔案',
   'code.error.read_failed': '無法讀取此檔案',
   'code.error.not_granted': '儲存前請先從檔案樹中開啟此檔案',

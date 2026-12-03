@@ -366,6 +366,8 @@ export const de: Translation = {
   'explorer.transfer.skip': 'Überspringen',
   'explorer.transfer.applyAll': 'Für alle Konflikte übernehmen',
   'explorer.transfer.error.tooMany': 'Zu viele Dateien auf einmal',
+  'explorer.transfer.fetching': '„{name}“ wird zum Herausziehen geholt · {size}',
+  'explorer.transfer.readyToDrag': '„{name}“ ist bereit: jetzt herausziehen',
   'code.error.not_found': 'Datei nicht gefunden',
   'code.error.read_failed': 'Diese Datei konnte nicht gelesen werden',
   'code.error.not_granted': 'Öffnen Sie diese Datei im Baum, bevor Sie sie speichern',

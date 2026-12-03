@@ -520,6 +520,8 @@ export const en = {
   'explorer.transfer.skip': 'Skip',
   'explorer.transfer.applyAll': 'Do this for all conflicts',
   'explorer.transfer.error.tooMany': 'Too many files to copy at once',
+  'explorer.transfer.fetching': 'Getting “{name}” to drag out · {size}',
+  'explorer.transfer.readyToDrag': '“{name}” is ready: drag it out now',
   'code.error.not_found': 'File not found',
   'code.error.read_failed': 'Could not read that file',
   'code.error.not_granted': 'Open this file from the tree before saving it',
