@@ -4,7 +4,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
   type AgentViewerBridge, type AgentViewerEvent,
-  type ExplorerConflictAction, type ExplorerTransferProgress, type ExplorerTransferStart,
+  type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import type { BrowserHistory } from '../shared/browser-history';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -525,7 +525,13 @@ contextBridge.exposeInMainWorld('wmux', {
     drag: {
       start: (surfaceId: string, relPath: string): void =>
         ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath),
+      // The button was let go: a file still being fetched for this drag is no longer waited for.
+      release: (): void => ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_RELEASE),
     },
+    // "Download to…" for an ssh file: main asks for the folder in the system's own dialog. Resolves with
+    // `{ started: true }`, `{ canceled: true }` (the dialog was closed) or the reason nothing started.
+    download: (surfaceId: string, relPath: string): Promise<{ started: true } | { canceled: true } | ExplorerListError> =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_DOWNLOAD, surfaceId, relPath),
     transfer: {
       start: (surfaceId: string, destRelPath: string, files: File[]): Promise<ExplorerTransferStart> => {
         const paths: string[] = [];

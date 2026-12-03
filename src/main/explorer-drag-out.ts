@@ -61,7 +61,7 @@ export interface FetchSource {
 /** What the bar is told, as `OutboundJob` in explorer-transfer.ts; passed in so this module needs nothing of it. */
 export interface FetchProgress {
   update(bytesDone: number): void;
-  finish(error?: ExplorerErrorCode | 'cancelled'): void;
+  finish(error?: ExplorerErrorCode | 'cancelled', outcome?: 'dragged' | 'ready' | 'saved'): void;
 }
 
 export interface DragCacheOptions {
@@ -137,13 +137,16 @@ export class DragCache {
 
   /**
    * The copy of a remote file, started if there is none. `key` names the file as the host knows it (and
-   * the window that asked), `startJob` makes the bar's entry once the file's size is known.
+   * the window that asked), `startJob` makes the bar's entry once the file's size is known. `onReady` is
+   * called with the copy's path when the fetch ends well, before the bar hears of it; true means the drag
+   * it was waiting for has begun.
    */
   request(
     key: string,
     ownerId: number,
     source: FetchSource,
     startJob: (name: string, size: number, cancel: () => void) => FetchProgress,
+    onReady?: (path: string) => boolean,
   ): DragCacheAnswer {
     const fresh = this.peek(key);
     if (fresh) return { state: 'ready', path: fresh.path };
@@ -154,7 +157,7 @@ export class DragCache {
       abort: new AbortController(),
     };
     this.entries.set(key, entry);
-    const running: Promise<void> = this.fetch(entry, source, startJob).finally(() => {
+    const running: Promise<void> = this.fetch(entry, source, startJob, onReady).finally(() => {
       if (this.fetches.get(key) === running) this.fetches.delete(key);
     });
     this.fetches.set(key, running);
@@ -239,6 +242,7 @@ export class DragCache {
     entry: Entry,
     source: FetchSource,
     startJob: (name: string, size: number, cancel: () => void) => FetchProgress,
+    onReady: ((path: string) => boolean) | undefined,
   ): Promise<void> {
     await this.acquire();
     let job: FetchProgress | undefined;
@@ -282,7 +286,14 @@ export class DragCache {
       entry.state = 'ready';
       entry.readyAt = this.now();
       entry.lastUsed = entry.readyAt;
-      job.finish();
+      // Whoever was waiting for it gets it first, and the bar is told whether the drag began by itself.
+      let handedOver = false;
+      try {
+        handedOver = onReady?.(entry.file) ?? false;
+      } catch (err) {
+        console.error('[explorer-drag] hand-over failed:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
+      }
+      job.finish(undefined, handedOver ? 'dragged' : 'ready');
       job = undefined;
     } catch (err) {
       const code = (err as { code?: ExplorerErrorCode }).code;

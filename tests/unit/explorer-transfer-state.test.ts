@@ -95,6 +95,23 @@ describe('jobs', () => {
   });
 });
 
+describe('a file fetched for a drag', () => {
+  it('leaves the bar when its drag began by itself, and stays, to be dragged again, when it did not', () => {
+    const running = job({ jobId: 'f', direction: 'out', state: 'running', current: 'a.zip' });
+    const asked = upsertJob([], running);
+    expect(upsertJob(asked, job({ jobId: 'f', direction: 'out', state: 'done', outcome: 'dragged' }))).toEqual([]);
+    const ready = upsertJob(asked, job({ jobId: 'f', direction: 'out', state: 'done', outcome: 'ready' }));
+    expect(ready).toHaveLength(1);
+    expect(ready[0]).toMatchObject({ state: 'done', outcome: 'ready' });
+    // a drag-out that finished without ever being listed adds nothing
+    expect(upsertJob([], job({ jobId: 'g', direction: 'out', state: 'done', outcome: 'dragged' }))).toEqual([]);
+  });
+
+  it('a copy dropped IN is never dropped from the bar by an outcome', () => {
+    expect(upsertJob([], job({ jobId: 'h', direction: 'in', state: 'done', outcome: 'dragged' }))).toHaveLength(1);
+  });
+});
+
 describe('transferErrorKey', () => {
   it('uses the explorer wording, except where "too large to view" would be wrong', () => {
     expect(transferErrorKey('denied')).toBe('explorer.error.denied');

@@ -182,14 +182,21 @@ drags files that exist on this machine, so both kinds of entry become one:
 - **Windows and WSL folders**: the entry already is a file (or folder) here. The window cancels its own drag and
   main starts the OS drag (`webContents.startDrag`) from the path `resolveInRoot` gives, never from one the window
   named. A WSL folder is dragged from its share path. A link is not draggable.
-- **ssh workspaces** (files only): the first drag starts a fetch of the file into a private temp copy and the bar
-  shows it ("Getting … to drag out"), in 1 MiB `download` requests (`op=download` in the trace). When the bar says
-  the file is ready, the next drag goes out from the copy at once. A drag cannot wait for a download, and a drag that
-  has left the window is the operating system's, which does not ask for the file later, so nothing is fetched
-  "when the drop lets go". Copies live in `%TEMP%\wmux-drag\<random>\<safe name>`, one folder per fetch; they are
-  bounded (2 GB for a file, 4 GB in all, the one used longest ago goes first), trusted for five minutes (a file that
-  changed on the host is fetched again), refused if the file shrinks under the copy, removed with their window and
-  at quit, and a folder an earlier run left is cleared at the next start. Nothing listens on a port.
+- **ssh workspaces** (files only): the file is not here, so it is fetched first into a private temp copy, in 1 MiB
+  `download` requests (`op=download` in the trace), behind the bar ("Getting … to drag out"). If the mouse button is
+  still held when the file arrives, the drag begins there and then (the bar entry goes away); if it was let go first,
+  the bar says the file is ready and the next drag goes out from the copy at once. A drag that has left the window is
+  the operating system's and takes only files that exist, so a file cannot be pulled "when the drop lets go": that
+  would need a native virtual-file provider, which Electron does not offer. Copies live in
+  `%TEMP%\wmux-drag\<random>\<safe name>`, one folder per fetch; they are bounded (2 GB for a file, 4 GB in all, the
+  one used longest ago goes first), trusted for five minutes (a file that changed on the host is fetched again),
+  refused if the file shrinks under the copy, removed with their window and at quit, and a folder an earlier run
+  left is cleared at the next start. Nothing listens on a port.
+- **Download to…** (right-click an ssh file): the system's folder dialog opens in main, so the destination is the
+  user's choice and nothing the window sends; the file is copied there behind the bar ("Downloading …", then "Saved
+  …", with a Cancel). It goes to a hidden temp file in that folder and is renamed into place, so a Cancel or a failure
+  leaves nothing behind; a name that is already there is never replaced (the copy takes `name (1).ext`). It is the way
+  to get a large ssh file out without holding the mouse.
 - A folder of an ssh workspace cannot be dragged out: it would have to be fetched whole first.
 
 Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),

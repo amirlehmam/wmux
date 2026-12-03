@@ -435,8 +435,9 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
   // ─── Dragging entries out ───────────────────────────────────────────────────
   // The OS drags files that exist on this machine, so the browser's own drag is cancelled here and main is
   // asked to start the OS one (it names the file from the surface and the relative path; this sends nothing
-  // else). A Windows or WSL entry is already a file. An ssh file is not: the first drag starts its fetch into
-  // a private copy, the bar shows it, and the drag that comes after it is ready goes out at once.
+  // else). A Windows or WSL entry is already a file. An ssh file is not: the drag starts its fetch into a
+  // private copy and the bar shows it; if the button is still held when the file arrives the drag begins
+  // there and then, and if it was let go the next drag goes out at once.
   const dragOut = useMemo(() => (surfaceId && !error ? {
     canDrag: (row: ExplorerRow) => canDragOut(row, rootRemote),
     onDragStart: (row: ExplorerRow, e: React.DragEvent) => {
@@ -448,9 +449,20 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
         console.warn('[explorer] dragging out needs a current preload: run `npm run build:main` and restart');
         return;
       }
+      // An ssh file may have to be fetched first: while it is, the drag begins by itself if the button is still
+      // down when the file arrives, so say when it is let go.
+      if (rootRemote) window.addEventListener('mouseup', () => drag.release(), { once: true, capture: true });
       drag.start(surfaceId, row.relPath);
     },
   } : undefined), [surfaceId, error, rootRemote]);
+
+  // "Download to…": main asks for the folder in the system's dialog and copies the file there behind the bar.
+  const downloadTo = useCallback((relPath: string) => {
+    if (!surfaceId) return;
+    void window.wmux?.explorer?.download?.(surfaceId, relPath).then((result: { error?: string; code?: ExplorerErrorCode }) => {
+      if (result && 'error' in result && result.code) setOpenError(result.code);
+    });
+  }, [surfaceId]);
 
   // Hovering a closed folder opens it, so a drop can go to something below it.
   const rowsRef = useRef(rows);
@@ -721,6 +733,17 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
               Neither is offered for a remote host: both act on LOCAL paths.
               Main refuses them with `remote` regardless; this only stops the
               UI from offering what cannot work. */}
+          {/* A file of an ssh workspace is not on this machine, so Reveal and Open act on nothing. This is what
+              takes their place: pick a folder, and the file is copied there behind the progress bar. */}
+          {rootRemote && contextMenu.row.entry.kind === 'file' && (
+            <div
+              className="ctx-menu__item"
+              role="menuitem"
+              onClick={() => { downloadTo(contextMenu.row.relPath); closeContextMenu(); }}
+            >
+              {t('explorer.downloadTo', 'Download to…')}
+            </div>
+          )}
           {!rootRemote && (
             <div
               className="ctx-menu__item"

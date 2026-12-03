@@ -122,6 +122,8 @@ interface Job {
   failed: number;
   current: string;
   error?: ExplorerErrorCode;
+  outcome?: 'dragged' | 'ready' | 'saved';
+  purpose?: 'drag' | 'save';
   /** Set by "do this for all"; asked no more once it is. */
   applyAll?: ExplorerConflictAction;
   /** The answer the job is waiting for, if it is. */
@@ -153,6 +155,8 @@ function snapshot(job: Job): ExplorerTransferProgress {
     failed: job.failed,
     current: job.current,
     ...(job.error ? { error: job.error } : {}),
+    ...(job.outcome ? { outcome: job.outcome } : {}),
+    ...(job.purpose ? { purpose: job.purpose } : {}),
   };
 }
 
@@ -538,8 +542,11 @@ export function activeTransferCount(): number {
 export interface OutboundJob {
   /** Bytes sent so far. */
   update(bytesDone: number): void;
-  /** The file is all sent (no argument), or the copy ended early: `'cancelled'`, or why it failed. */
-  finish(error?: ExplorerErrorCode | 'cancelled'): void;
+  /**
+   * The file is all here (no error), or the copy ended early: `'cancelled'`, or why it failed. `outcome` says,
+   * for a file that arrived, whether its drag started by itself or has to be made again.
+   */
+  finish(error?: ExplorerErrorCode | 'cancelled', outcome?: 'dragged' | 'ready' | 'saved'): void;
 }
 
 const NO_BACKEND: TransferBackend = {
@@ -563,6 +570,8 @@ export function startOutboundJob(args: {
   send: (progress: ExplorerTransferProgress) => void;
   /** Stops the sending; called by a Cancel. */
   onCancel: () => void;
+  /** Why the file is coming: to be dragged, or because the user chose Download to…. */
+  purpose?: 'drag' | 'save';
 }): OutboundJob {
   const job: Job = {
     id: crypto.randomUUID(),
@@ -583,6 +592,7 @@ export function startOutboundJob(args: {
     current: args.name,
     lastSent: 0,
     onCancel: args.onCancel,
+    purpose: args.purpose ?? 'drag',
     sources: 1,
     dirs: 0,
     startedAt: Date.now(),
@@ -596,7 +606,7 @@ export function startOutboundJob(args: {
       job.bytesDone = bytesDone;
       emit(job);
     },
-    finish(error) {
+    finish(error, outcome) {
       if (ended) return;
       ended = true;
       // A file that arrived keeps its name, so the bar can say which one is ready to drag.
@@ -610,6 +620,7 @@ export function startOutboundJob(args: {
         job.bytesDone = job.bytesTotal;
         job.filesDone = 1;
         job.state = 'done';
+        job.outcome = outcome;
       }
       emit(job, true);
       jobs.delete(job.id);

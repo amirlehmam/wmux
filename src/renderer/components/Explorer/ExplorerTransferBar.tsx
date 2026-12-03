@@ -41,8 +41,14 @@ function TransferRow({ job, onCancel, onResolve, onDismiss }: { job: TransferVie
     status = t('explorer.transfer.cancelled', 'Copy cancelled');
   } else if (job.state === 'failed') {
     status = job.error ? t(transferErrorKey(job.error), job.error) : t('explorer.transfer.failed', 'Copy failed');
+  } else if (job.state === 'done' && job.direction === 'out' && job.outcome === 'saved') {
+    status = t('explorer.transfer.saved', 'Saved “{name}”').replace('{name}', job.current);
+  } else if (job.state === 'running' && job.direction === 'out' && job.purpose === 'save') {
+    status = t('explorer.transfer.downloading', 'Downloading “{name}” · {size}')
+      .replace('{name}', job.current)
+      .replace('{size}', `${formatBytes(job.bytesDone)} / ${formatBytes(job.bytesTotal)}`);
   } else if (job.state === 'done' && job.direction === 'out') {
-    status = t('explorer.transfer.readyToDrag', '“{name}” is ready: drag it out now').replace('{name}', job.current);
+    status = t('explorer.transfer.readyToDrag', '“{name}” is ready: drag it out again').replace('{name}', job.current);
   } else if (job.state === 'running' && job.direction === 'out') {
     status = t('explorer.transfer.fetching', 'Getting “{name}” to drag out · {size}')
       .replace('{name}', job.current)

@@ -72,6 +72,10 @@ export function refusedView(id: string, surfaceId: string, destRelPath: string, 
 /** Insert or replace by job id, keeping the order jobs were started in. A settled job is never revived by a late message. */
 export function upsertJob(jobs: TransferView[], next: TransferView): TransferView[] {
   const at = jobs.findIndex((job) => job.jobId === next.jobId);
+  // A file fetched for a drag that then began by itself has nothing left to say: the drag is on its way.
+  if (next.direction === 'out' && next.state === 'done' && next.outcome === 'dragged') {
+    return at < 0 ? jobs : jobs.filter((job) => job.jobId !== next.jobId);
+  }
   if (at < 0) return [...jobs, next];
   if (isSettled(jobs[at].state) && !isSettled(next.state)) return jobs;
   const copy = jobs.slice();

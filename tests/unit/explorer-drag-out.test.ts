@@ -54,14 +54,14 @@ describe('the cache that makes an ssh file draggable', () => {
   const cache = (over: Partial<DragCacheOptions> = {}): DragCache =>
     new DragCache({ root, now: () => clock, ...over });
 
-  interface Jobs { started: Array<{ name: string; size: number }>; updates: number[]; finished: unknown[]; cancel?: () => void }
+  interface Jobs { started: Array<{ name: string; size: number }>; updates: number[]; finished: unknown[]; outcomes: unknown[]; cancel?: () => void }
   const jobs = (): Jobs & { start: (name: string, size: number, cancel: () => void) => FetchProgress } => {
-    const j: Jobs = { started: [], updates: [], finished: [] };
+    const j: Jobs = { started: [], updates: [], finished: [], outcomes: [] };
     return Object.assign(j, {
       start: (name: string, size: number, cancel: () => void): FetchProgress => {
         j.started.push({ name, size });
         j.cancel = cancel;
-        return { update: (n) => j.updates.push(n), finish: (e) => j.finished.push(e) };
+        return { update: (n) => j.updates.push(n), finish: (e, outcome) => { j.finished.push(e); if (!e) j.outcomes.push(outcome); } };
       },
     });
   };
@@ -93,6 +93,39 @@ describe('the cache that makes an ssh file draggable', () => {
     expect(c.request('k', 1, source(content), j.start)).toEqual({ state: 'ready', path: file });
     expect(j.started).toEqual([{ name: 'data.bin', size: 5 }]);
     expect(j.finished).toEqual([undefined]);
+  });
+
+  it('hands the copy to whoever was waiting for it the moment it is complete, and tells the bar the drag began by itself', async () => {
+    const c = cache();
+    const j = jobs();
+    const handed: string[] = [];
+    c.request('k', 1, source(Buffer.from('hello')), j.start, (copy) => { handed.push(copy); return true; });
+    const file = await ready(c, 'k');
+    expect(handed).toEqual([file]);
+    // the file is whole when it is handed over
+    expect(fs.readFileSync(handed[0], 'utf8')).toBe('hello');
+    expect(j.finished).toEqual([undefined]);
+    expect(j.outcomes).toEqual(['dragged']);
+  });
+
+  it('says ready, for a drag to be made again, when nobody took the copy — or taking it failed', async () => {
+    const c = cache();
+    const j = jobs();
+    c.request('a', 1, source(Buffer.from('a')), j.start, () => false);
+    c.request('b', 1, source(Buffer.from('b')), j.start);
+    c.request('c', 1, source(Buffer.from('c')), j.start, () => { throw new Error('refused for C:\\Users\\someone\\secret'); });
+    await Promise.all([c.settled('a'), c.settled('b'), c.settled('c')]);
+    expect(j.outcomes).toEqual(['ready', 'ready', 'ready']);
+    expect(c.peek('c')).toBeDefined();
+    expect(String(vi.mocked(console.error).mock.calls.at(-1)?.[1])).not.toContain('secret');
+  });
+
+  it('never hands over a copy that failed', async () => {
+    const c = cache();
+    const onReady = vi.fn(() => true);
+    c.request('k', 1, source(Buffer.alloc(100), { read: async () => Buffer.alloc(10) }), jobs().start, onReady);
+    await c.settled('k');
+    expect(onReady).not.toHaveBeenCalled();
   });
 
   it('copies a file of several pieces exactly, reporting each', async () => {

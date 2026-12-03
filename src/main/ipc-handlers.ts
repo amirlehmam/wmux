@@ -67,6 +67,7 @@ import {
   startTransfer,
 } from './explorer-transfer';
 import { DragCache, startLocalDrag } from './explorer-drag-out';
+import { downloadToFolder } from './explorer-download';
 import type { TransferBackend } from './explorer-transfer-backend';
 import {
   ownedRemoteTarget,
@@ -1721,6 +1722,13 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   const dragCache = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
   dragCache.sweepStale();
   app.once('will-quit', () => dragCache.dispose());
+  // Drags that are waiting for their file: the user pressed, moved, and is still holding. When the fetch ends the
+  // drag begins there and then; let go first and the copy just waits for the next drag.
+  const waitingDrags = new Set<string>();
+  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_RELEASE, (event) => {
+    const mine = `${event.sender.id}\0`;
+    for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);
+  });
   ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_START, async (event, surfaceId: unknown, relPath: unknown) => {
     const sender = event.sender;
     try {
@@ -1728,9 +1736,12 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       if (target) {
         const segments = remoteRelSegments(relPath);
         if (!Array.isArray(segments) || segments.length === 0) return;
+        // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
+        const key = `${sender.id}\0${remoteFilePath(target, segments)}`;
+        const icon = (): Electron.NativeImage | undefined => getAppIcon()?.resize({ width: 32, height: 32 });
+        waitingDrags.add(key);
         const answer = dragCache.request(
-          // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
-          `${sender.id}\0${remoteFilePath(target, segments)}`,
+          key,
           sender.id,
           {
             stat: () => remoteStatFile(target, relPath),
@@ -1746,9 +1757,13 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
             },
             onCancel: cancel,
           }),
+          // The fetch ended well: begin the drag now if the user is still holding for it.
+          (copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, icon()),
         );
-        // Not there yet: the fetch is under way and the bar says so; the next drag goes out from the copy.
-        if (answer.state === 'ready') startLocalDrag(sender, answer.path, getAppIcon()?.resize({ width: 32, height: 32 }));
+        if (answer.state === 'ready') {
+          waitingDrags.delete(key);
+          startLocalDrag(sender, answer.path, icon());
+        }
         return;
       }
       // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
@@ -1758,6 +1773,44 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     } catch (err) {
       console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
     }
+  });
+
+  // "Download to…" for an ssh file. The folder is chosen here, in the system's own dialog, so nothing the window
+  // sends says where a file lands; the window names the surface and the relative path of the file.
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_DOWNLOAD, async (event, surfaceId: unknown, relPath: unknown) => {
+    const sender = event.sender;
+    const target = await remoteTargetFor(surfaceId, sender);
+    if (!target) return { error: 'Not available for a local workspace', code: 'invalid_path' as const };
+    const segments = remoteRelSegments(relPath);
+    if (!Array.isArray(segments)) return segments;
+    if (segments.length === 0) return { error: 'Invalid path', code: 'invalid_path' as const };
+    const owner = BrowserWindow.fromWebContents(sender);
+    const picked = owner
+      ? await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'createDirectory'] })
+      : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+    const destDir = picked.filePaths[0];
+    if (picked.canceled || !destDir) return { canceled: true as const };
+    const abort = new AbortController();
+    void downloadToFolder({
+      source: {
+        stat: () => remoteStatFile(target, relPath),
+        read: (offset, length) => remoteReadRange(target, relPath, offset, length),
+      },
+      destDir,
+      signal: abort.signal,
+      startJob: (name, size) => startOutboundJob({
+        ownerId: sender.id,
+        surfaceId: surfaceId as string,
+        name,
+        bytesTotal: size,
+        purpose: 'save',
+        send: (progress) => {
+          if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+        },
+        onCancel: () => abort.abort(),
+      }),
+    }).catch((err) => console.error('[explorer-download] failed:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error'));
+    return { started: true as const };
   });
 
   // OSC 7 (#378): a shell announcing its directory through its own output —

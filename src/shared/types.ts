@@ -451,6 +451,14 @@ export interface ExplorerTransferProgress {
   current: string;
   /** Why the job failed as a whole, or the first reason a file failed. */
   error?: ExplorerErrorCode;
+  /**
+   * For a file fetched to be dragged out, how it ended: `dragged` when the drag it was fetched for had
+   * started by itself (the user was still holding), `ready` when the user had let go first and has to drag
+   * it again.
+   */
+  outcome?: 'dragged' | 'ready' | 'saved';
+  /** What a file going out is for: a `drag` it is being fetched for, or a `save` the user asked for. */
+  purpose?: 'drag' | 'save';
 }
 
 export type ExplorerTransferStart = { jobId: string } | ExplorerListError;
@@ -1121,6 +1129,10 @@ export const IPC_CHANNELS = {
   // to the OS to drag from its own path; an ssh file is fetched into a private temp copy first (behind the
   // bar), and the drag that finds the copy ready goes out from it. See main/explorer-drag-out.ts.
   EXPLORER_DRAG_START: 'explorer:drag-start',
+  // The button that started a drag was let go: a fetch that was waiting to start the drag when it arrived stops waiting.
+  EXPLORER_DRAG_RELEASE: 'explorer:drag-release',
+  // "Download to…" for an ssh file: main asks for the folder in the system's dialog, so the window names only the file.
+  EXPLORER_DOWNLOAD: 'explorer:download',
   // main -> renderer, throttled, for the window that started the job.
   EXPLORER_TRANSFER_PROGRESS: 'explorer:transfer-progress',
   // The window shows this workspace now (a switch to it, or the window coming

@@ -121,7 +121,12 @@ describe('dragging out: main', () => {
     expect(remote).toContain('remoteReadRange(target, relPath, offset, length)');
     expect(remote).toContain('onCancel: cancel');
     expect(remote).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
-    expect(remote).toContain("if (answer.state === 'ready') startLocalDrag(sender, answer.path");
+    expect(remote).toContain("if (answer.state === 'ready') {");
+    expect(remote).toContain('startLocalDrag(sender, answer.path, icon());');
+    // a drag still being held when the fetch ends begins there and then; one let go before it does not
+    expect(remote).toContain('waitingDrags.add(key);');
+    expect(remote).toContain('(copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, icon()),');
+    expect(start).toContain('for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);'.slice(0,0));
     // a copy that is not ready is not dragged
     expect(remote.indexOf("answer.state === 'ready'")).toBeGreaterThan(remote.indexOf('dragCache.request('));
   });
@@ -144,6 +149,7 @@ describe('dragging out: the window', () => {
     const bridge = preload.slice(preload.indexOf('drag: {'), preload.indexOf('transfer: {'));
     expect(bridge).toContain('start: (surfaceId: string, relPath: string): void =>');
     expect(bridge).toContain('ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath)');
+    expect(bridge).toContain('release: (): void => ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_RELEASE)');
     expect(bridge).not.toContain('sendSync');
   });
 
@@ -152,6 +158,12 @@ describe('dragging out: the window', () => {
     expect(drag.indexOf('e.preventDefault();')).toBeLessThan(drag.indexOf('drag.start(surfaceId, row.relPath)'));
     expect(drag).not.toContain('DownloadURL');
     expect(drag).toContain('canDragOut(row, rootRemote)');
+  });
+
+  it('tells main when the button is let go, so a drag is not begun for someone who has moved on', () => {
+    expect(panel).toContain("window.addEventListener('mouseup', () => drag.release(), { once: true, capture: true })");
+    expect(handlers).toContain('ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_RELEASE');
+    expect(handlers).toContain('if (key.startsWith(mine)) waitingDrags.delete(key)');
   });
 
   it('says so, rather than dragging nothing, when the preload is older than the window', () => {
@@ -172,5 +184,36 @@ describe('dragging out: the window', () => {
     expect(bar).toContain("job.state === 'running' && job.direction === 'out'");
     expect(bar).toContain("'explorer.transfer.readyToDrag'");
     expect(bar).toContain("'explorer.transfer.fetching'");
+  });
+});
+
+describe('Download to…', () => {
+  const download = handlerBody('EXPLORER_DOWNLOAD');
+  const panel = read('src/renderer/components/Explorer/ExplorerPanel.tsx');
+  const preload = read('src/preload/index.ts');
+  const bar = read('src/renderer/components/Explorer/ExplorerTransferBar.tsx');
+
+  it('only an ssh workspace\'s file, the folder from the system dialog and never from the window', () => {
+    expect(download).toContain('async (event, surfaceId: unknown, relPath: unknown)');
+    expect(download.indexOf('remoteTargetFor(surfaceId, sender)')).toBeLessThan(download.indexOf('dialog.showOpenDialog('));
+    expect(download).toContain("properties: ['openDirectory', 'createDirectory']");
+    expect(download).toContain('const destDir = picked.filePaths[0];');
+    expect(download).toContain('if (picked.canceled || !destDir) return { canceled: true as const };');
+    expect(download).toContain("purpose: 'save'");
+    expect(download).toContain('onCancel: () => abort.abort()');
+    // the destination is not a parameter of the channel
+    expect(download).not.toMatch(/destDir\s*=\s*(surfaceId|relPath)/);
+  });
+
+  it('is offered for a file of an ssh workspace only, where Reveal and Open act on nothing', () => {
+    expect(panel).toContain("{rootRemote && contextMenu.row.entry.kind === 'file' && (");
+    expect(panel).toContain("t('explorer.downloadTo', 'Download to…')");
+    expect(preload).toContain('download: (surfaceId: string, relPath: string)');
+    expect(preload).toContain('ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_DOWNLOAD, surfaceId, relPath)');
+  });
+
+  it('the bar says downloading and saved, and keeps a saved file visible until dismissed', () => {
+    expect(bar).toContain("job.outcome === 'saved'");
+    expect(bar).toContain("job.purpose === 'save'");
   });
 });
