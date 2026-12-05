@@ -260,6 +260,7 @@ export default function PaneWrapper({
         <div
           key={surface.id}
           className="pane-wrapper__surface-layer"
+          data-hidden-layer={isVisible ? undefined : ''}
           style={{
             // Must use isVisible (not isActive) — explicit `visibility: visible`
             // on a child overrides a hidden ancestor (CSS spec), so inactive
