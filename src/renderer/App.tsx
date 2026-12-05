@@ -1978,6 +1978,7 @@ export default function App() {
             <div
               key={ws.id}
               data-workspace-id={ws.id}
+              data-hidden-layer={ws.id === activeWorkspaceId ? undefined : ''}
               style={{
                 position: 'absolute',
                 inset: 0,
