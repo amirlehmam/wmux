@@ -39,7 +39,7 @@ import ConfirmCloseDialog from './components/ConfirmCloseDialog';
 import ConfirmWorktreeCloseDialog from './components/ConfirmWorktreeCloseDialog';
 import SaveLayoutDialog from './components/SaveLayoutDialog';
 import ConfirmCloseSurfaceDialog from './components/ConfirmCloseSurfaceDialog';
-import BrowserPane from './components/Browser/BrowserPane';
+import HibernatingBrowserPane from './components/Browser/HibernatingBrowserPane';
 import { BROWSER_BLANK_PAGE, rememberedPanelUrl, shouldRememberPanelUrl } from './utils/browser-start-page';
 import { activeHistoryUrl } from '../shared/browser-history';
 import { inactivePaneDimAlpha } from '../shared/inactive-pane-dim';
@@ -2171,7 +2171,8 @@ export default function App() {
                     visibility: ws.id === activeWorkspaceId ? 'visible' : 'hidden',
                   }}
                 >
-                  <BrowserPane
+                  <HibernatingBrowserPane
+                    hibernateAfterMinutes={browserPrefs.hibernateHiddenAfterMinutes}
                     onMoveToWorkspace={() => dockBrowser(ws.id)}
                     surfaceId={`browser-${ws.id}`}
                     visible={ws.id === activeWorkspaceId}
