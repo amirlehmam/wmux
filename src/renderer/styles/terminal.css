@@ -26,6 +26,14 @@
   touch-action: none;
 }
 
+/* A hidden tab or workspace (visibility: hidden) is still inside the window, so
+   xterm's IntersectionObserver never pauses its renderer and every chunk of
+   output is drawn for nobody. Off screen, it pauses; a transform moves it
+   without changing the size FitAddon measures. See utils/terminal-render-pause.ts. */
+.terminal-pane__container--render-paused {
+  transform: translateX(-100000px);
+}
+
 /* Visual bell (#335). An absolutely positioned overlay rather than a border or a
    background change: a border would resize the box xterm measures, and the
    container's own background is painted UNDER the canvas, where it cannot be
