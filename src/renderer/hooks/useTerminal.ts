@@ -74,6 +74,7 @@ import {
 import { withClaudeResume } from './claude-resume-command';
 import '@xterm/xterm/css/xterm.css';
 import { trackTerminal, markTerminalDisposed } from '../utils/terminal-census';
+import { setTerminalRenderPaused } from '../utils/terminal-render-pause';
 
 declare global {
   interface Window {
@@ -2313,6 +2314,9 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   // sessions keystrokes still target the previously-focused (now hidden)
   // terminal and the new session looks frozen.
   useEffect(() => {
+    // A hidden terminal still parses its output, but xterm only stops drawing
+    // it once it is off screen (utils/terminal-render-pause.ts).
+    setTerminalRenderPaused(terminalRef.current, !visible);
     // A hidden pane must not keep scrolling (#248): rAF would stall anyway, but
     // it would resume the fling on the way back into view — a pane that moves
     // by itself when the user returns to it.
