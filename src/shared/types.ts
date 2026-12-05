@@ -990,6 +990,13 @@ export const IPC_CHANNELS = {
    */
   BROWSER_CONTEXT_MENU: 'browser:context-menu',
   /**
+   * The menu's Copy image (renderer → main, invoke): takes the guest's
+   * webContentsId, answers whether it copied. Main copies at the guest's own
+   * last right-click point, and only for a guest hosted by the asking window.
+   * See copyGuestImage in browser-tools.ts.
+   */
+  BROWSER_COPY_IMAGE: 'browser:copy-image',
+  /**
    * main → host window: a browser pane's guest asked to open a link in a new
    * tab (Ctrl+click or middle-click). Carries the guest's webContentsId, so the
    * pane hosting that guest is the one that answers, and the http(s) url.
