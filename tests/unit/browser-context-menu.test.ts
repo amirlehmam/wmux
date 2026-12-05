@@ -191,9 +191,10 @@ describe('runBrowserMenuAction (#439)', () => {
       y: 20,
       webview: {
         goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), cut: vi.fn(), copy: vi.fn(), paste: vi.fn(),
-        selectAll: vi.fn(), copyImageAt: vi.fn(), inspectElement: vi.fn(),
+        selectAll: vi.fn(), inspectElement: vi.fn(),
       },
       openInNewTab: vi.fn(),
+      copyImage: vi.fn(),
       openExternal: vi.fn(),
       copyText: vi.fn(),
     };
@@ -218,13 +219,19 @@ describe('runBrowserMenuAction (#439)', () => {
     expect(ctx.openInNewTab).not.toHaveBeenCalled();
   });
 
-  it('drives the webview for image, edit, navigation and inspect actions', () => {
+  // The <webview> element has no copyImageAt (only the guest's WebContents in
+  // main does), so calling it on the element threw and Copy image did nothing.
+  // The fake above no longer has one either.
+  it('copies the image through the context, not the webview element', () => {
     runBrowserMenuAction('copyImage', ctx);
+    expect(ctx.copyImage).toHaveBeenCalledOnce();
+  });
+
+  it('drives the webview for edit, navigation and inspect actions', () => {
     runBrowserMenuAction('inspect', ctx);
     runBrowserMenuAction('copy', ctx);
     runBrowserMenuAction('back', ctx);
     runBrowserMenuAction('reload', ctx);
-    expect(ctx.webview.copyImageAt).toHaveBeenCalledWith(10, 20);
     expect(ctx.webview.inspectElement).toHaveBeenCalledWith(10, 20);
     expect(ctx.webview.copy).toHaveBeenCalled();
     expect(ctx.webview.goBack).toHaveBeenCalled();

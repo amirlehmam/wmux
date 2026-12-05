@@ -97,6 +97,7 @@ import { startOrchestrationWatcher } from './orchestration-watcher';
 import { readMarkdownFile } from './markdown-file';
 import { grantFilePath, clearFileGrants } from './file-grants';
 import { directoryFromArgv } from './shell-context-menu';
+import { trackGuestContextMenu } from './browser-tools';
 import { reportExplorerCwd } from './explorer-roots';
 import { ensurePowerShellShim } from './powershell-shim';
 import { installPageZoom } from './webcontents-zoom';
@@ -1112,6 +1113,9 @@ function hardenWebContents(): void {
       // ...and the desktop's tab-level shortcuts get them instead (Ctrl+W closes
       // the browser tab). See webview-guest-keys.ts.
       forwardGuestKeys(contents);
+      // Where the right-click menu was opened, for its Copy image. See
+      // browser-tools.ts.
+      trackGuestContextMenu(contents);
     }
 
     // Enforce safe webview preferences regardless of attributes set in the DOM,

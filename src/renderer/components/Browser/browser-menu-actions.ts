@@ -2,6 +2,7 @@
 // the UI language, and what each chosen action does. Which entries a click gets
 // is decided in shared/browser-context-menu.ts; main only pops the menu.
 
+import type { WebviewTag } from 'electron';
 import type { TranslationKey, Translator } from '../../i18n/core';
 import {
   isSystemBrowserUrl,
@@ -37,18 +38,16 @@ export function labelBrowserMenu(entries: BrowserMenuEntry[], t: Translator): Br
   });
 }
 
-/** The <webview> methods an action calls. */
-export interface BrowserMenuWebview {
-  goBack(): void;
-  goForward(): void;
-  reload(): void;
-  cut(): void;
-  copy(): void;
-  paste(): void;
-  selectAll(): void;
-  copyImageAt(x: number, y: number): void;
-  inspectElement(x: number, y: number): void;
-}
+/**
+ * The <webview> methods an action calls, picked from Electron's own type so a
+ * method the element does not have fails to compile. A hand-written interface
+ * here once listed copyImageAt, which exists only on the guest's WebContents
+ * in main, and Copy image threw "not a function" instead of copying.
+ */
+export type BrowserMenuWebview = Pick<
+  WebviewTag,
+  'goBack' | 'goForward' | 'reload' | 'cut' | 'copy' | 'paste' | 'selectAll' | 'inspectElement'
+>;
 
 export interface BrowserMenuContext {
   linkURL: string;
@@ -59,6 +58,8 @@ export interface BrowserMenuContext {
   openInNewTab: (url: string) => void;
   openExternal: (url: string) => void;
   copyText: (text: string) => void;
+  /** Copy the image the menu was opened on; main does it (see BrowserMenuWebview). */
+  copyImage: () => void;
 }
 
 /**
@@ -72,7 +73,7 @@ export function runBrowserMenuAction(action: BrowserMenuAction, ctx: BrowserMenu
     openLinkExternal: () => { if (isSystemBrowserUrl(ctx.linkURL)) ctx.openExternal(ctx.linkURL); },
     copyLink: () => { if (ctx.linkURL) ctx.copyText(ctx.linkURL); },
     openImageInNewTab: () => { if (isTabOpenableUrl(ctx.srcURL)) ctx.openInNewTab(ctx.srcURL); },
-    copyImage: () => wv.copyImageAt(ctx.x, ctx.y),
+    copyImage: () => ctx.copyImage(),
     copyImageAddress: () => { if (ctx.srcURL) ctx.copyText(ctx.srcURL); },
     cut: () => wv.cut(),
     copy: () => wv.copy(),

@@ -190,6 +190,9 @@ contextBridge.exposeInMainWorld('wmux', {
     /** Pop the right-click menu (#439); answers the chosen action or null. See shared/browser-context-menu.ts. */
     showContextMenu: (items: BrowserMenuItem[]): Promise<BrowserMenuAction | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CONTEXT_MENU, items),
+    /** The menu's Copy image: main copies at the guest's last right-click. See copyGuestImage. */
+    copyImage: (webContentsId: number): Promise<boolean> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_COPY_IMAGE, webContentsId),
     /**
      * A guest asked to open a link in a new tab (Ctrl+click or middle-click).
      * Every pane hears it; the one hosting `webContentsId` acts on it.
