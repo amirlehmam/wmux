@@ -34,7 +34,7 @@ import { getDefaultTheme, getThemeByName, loadBundledThemes } from './theme-load
 import { parseWindowsTerminalConfig, parseGhosttyConfig, loadProjectProfiles, importWindowsTerminalProfiles } from './config-loader';
 import { loadUserConfig, getConfigPath, resetConfigWarnings } from './user-config';
 import { loadUserLocales } from './user-locales';
-import { WindowManager, supportsBackdropMaterial, supportsTransparency, toWindowMaterial } from './window-manager';
+import { WindowManager, getAppIcon, supportsBackdropMaterial, supportsTransparency, toWindowMaterial } from './window-manager';
 import { refreshShellIconCache, takeIconChangeNotice } from './icon-cache';
 import { CDPBridge } from './cdp-bridge';
 import { CDPProxy } from './cdp-proxy';
@@ -55,7 +55,20 @@ import {
   readRemoteMarkdown,
   saveRemoteMarkdown,
 } from './ssh-markdown';
-import { remoteListDir } from './ssh-explorer';
+import { remoteListDir, remoteReadRange, remoteRelSegments, remoteStatFile } from './ssh-explorer';
+import { remoteFilePath } from './ssh-command';
+import {
+  cancelTransfer,
+  cancelTransfersOf,
+  localBackend,
+  resolveTransferConflict,
+  sshBackend,
+  startOutboundJob,
+  startTransfer,
+} from './explorer-transfer';
+import { DragCache, startLocalDrag } from './explorer-drag-out';
+import { downloadToFolder } from './explorer-download';
+import type { TransferBackend } from './explorer-transfer-backend';
 import {
   ownedRemoteTarget,
   readRemoteFile,
@@ -1656,6 +1669,159 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       );
     },
   );
+
+  // Copies of ssh files made so that they can be dragged out (explorer-drag-out.ts). Made on the first drag
+  // of an ssh file, not here: registering the handlers must not touch the disk or need more of `app`.
+  let dragCacheInstance: DragCache | undefined;
+  const dragCache = (): DragCache => {
+    if (!dragCacheInstance) {
+      const created = new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') });
+      created.sweepStale();
+      app.once('will-quit', () => created.dispose());
+      dragCacheInstance = created;
+    }
+    return dragCacheInstance;
+  };
+  const dragIcon = (): Electron.NativeImage | undefined => getAppIcon()?.resize({ width: 32, height: 32 });
+
+  // Files dropped on the explorer, copied into the folder it shows (explorer-transfer.ts). The
+  // window names a surface, a RELATIVE destination folder and the dropped files' paths (which only
+  // the preload could read off real File objects); main picks the root or the ssh target itself,
+  // exactly as for a listing, and answers with a job id while the copy runs in the background.
+  const transferOwners = new WeakSet<Electron.WebContents>();
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_TRANSFER_START,
+    async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown, unreadable: unknown) => {
+      const sender = event.sender;
+      const target = await remoteTargetFor(surfaceId, sender);
+      let backend: TransferBackend;
+      if (target) {
+        backend = sshBackend(target);
+      } else {
+        const root = explorerRootFor(surfaceId, sender);
+        if ('error' in root) return root;
+        backend = localBackend(root.realRoot, (inside) => noteWslWrite(inside)); // a drop into a WSL folder starts its polls' back-off over
+      }
+      if (!transferOwners.has(sender)) {
+        transferOwners.add(sender);
+        // Nobody is left to answer a conflict or to see the result: stop what this window started.
+        sender.once('destroyed', () => {
+          cancelTransfersOf(sender.id);
+          dragCacheInstance?.forgetOwner(sender.id);
+        });
+      }
+      return startTransfer({
+        ownerId: sender.id,
+        surfaceId: surfaceId as string,
+        destRelPath: typeof destRelPath === 'string' ? destRelPath : '',
+        sources: paths,
+        unreadable: typeof unreadable === 'number' && Number.isSafeInteger(unreadable) && unreadable > 0 ? unreadable : 0,
+        backend,
+        send: (progress) => {
+          if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+        },
+      });
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_TRANSFER_CANCEL, (event, jobId: unknown) => cancelTransfer(event.sender.id, jobId));
+  ipcMain.handle(
+    IPC_CHANNELS.EXPLORER_TRANSFER_RESOLVE,
+    (event, jobId: unknown, action: unknown, applyToAll: unknown) =>
+      resolveTransferConflict(event.sender.id, jobId, action, applyToAll),
+  );
+
+  // Dragging an entry out of the tree (explorer-drag-out.ts). The OS drags files that exist here: a Windows
+  // or WSL entry is dragged from its own path, which comes from the jail and never from the window; an ssh
+  // file is first fetched into a private temp copy, behind the bar, and the drag starts from the copy.
+  // Drags that are waiting for their file: the user pressed, moved, and is still holding. When the fetch ends the
+  // drag begins there and then; let go first and the copy just waits for the next drag.
+  const waitingDrags = new Set<string>();
+  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_RELEASE, (event) => {
+    const mine = `${event.sender.id}\0`;
+    for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);
+  });
+  ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_START, async (event, surfaceId: unknown, relPath: unknown) => {
+    const sender = event.sender;
+    try {
+      const target = await remoteTargetFor(surfaceId, sender);
+      if (target) {
+        const segments = remoteRelSegments(relPath);
+        if (!Array.isArray(segments) || segments.length === 0) return;
+        // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
+        const key = `${sender.id}\0${remoteFilePath(target, segments)}`;
+        waitingDrags.add(key);
+        const answer = dragCache().request(
+          key,
+          sender.id,
+          {
+            stat: () => remoteStatFile(target, relPath),
+            read: (offset, length) => remoteReadRange(target, relPath, offset, length),
+          },
+          (name, size, cancel) => startOutboundJob({
+            ownerId: sender.id,
+            surfaceId: surfaceId as string,
+            name,
+            bytesTotal: size,
+            send: (progress) => {
+              if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+            },
+            onCancel: cancel,
+          }),
+          // The fetch ended well: begin the drag now if the user is still holding for it.
+          (copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),
+        );
+        if (answer.state === 'ready') {
+          waitingDrags.delete(key);
+          startLocalDrag(sender, answer.path, dragIcon());
+        }
+        return;
+      }
+      // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
+      const resolved = await resolveExplorerPath(surfaceId, relPath, sender, 'any');
+      if ('error' in resolved) return;
+      startLocalDrag(sender, resolved.abs, dragIcon());
+    } catch (err) {
+      console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
+    }
+  });
+
+  // "Download to…" for an ssh file. The folder is chosen here, in the system's own dialog, so nothing the window
+  // sends says where a file lands; the window names the surface and the relative path of the file.
+  ipcMain.handle(IPC_CHANNELS.EXPLORER_DOWNLOAD, async (event, surfaceId: unknown, relPath: unknown) => {
+    const sender = event.sender;
+    const target = await remoteTargetFor(surfaceId, sender);
+    if (!target) return { error: 'Not available for a local workspace', code: 'invalid_path' as const };
+    const segments = remoteRelSegments(relPath);
+    if (!Array.isArray(segments)) return segments;
+    if (segments.length === 0) return { error: 'Invalid path', code: 'invalid_path' as const };
+    const owner = BrowserWindow.fromWebContents(sender);
+    const picked = owner
+      ? await dialog.showOpenDialog(owner, { properties: ['openDirectory', 'createDirectory'] })
+      : await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
+    const destDir = picked.filePaths[0];
+    if (picked.canceled || !destDir) return { canceled: true as const };
+    const abort = new AbortController();
+    void downloadToFolder({
+      source: {
+        stat: () => remoteStatFile(target, relPath),
+        read: (offset, length) => remoteReadRange(target, relPath, offset, length),
+      },
+      destDir,
+      signal: abort.signal,
+      startJob: (name, size) => startOutboundJob({
+        ownerId: sender.id,
+        surfaceId: surfaceId as string,
+        name,
+        bytesTotal: size,
+        purpose: 'save',
+        send: (progress) => {
+          if (!sender.isDestroyed()) sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress);
+        },
+        onCancel: () => abort.abort(),
+      }),
+    }).catch((err) => console.error('[explorer-download] failed:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error'));
+    return { started: true as const };
+  });
 
   // OSC 7 (#378): a shell announcing its directory through its own output —
   // the only cwd a `wsl` typed into a PowerShell pane can report. Anything the

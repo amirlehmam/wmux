@@ -21,6 +21,8 @@ const CODES: ExplorerErrorCode[] = [
   'not_granted', 'conflict', 'write_failed',
   // Remote (ssh) explorer.
   'ssh-unreachable',
+  // Dropped items that are not files on disk.
+  'no_file',
 ];
 
 describe('explorer error keys', () => {
@@ -42,6 +44,15 @@ describe('explorer error keys', () => {
   });
 });
 
+const TRANSFER_KEYS: TranslationKey[] = [
+  'explorer.transfer.scanning', 'explorer.transfer.progress', 'explorer.transfer.done', 'explorer.transfer.partial',
+  'explorer.transfer.cancelled', 'explorer.transfer.failed', 'explorer.transfer.cancel', 'explorer.transfer.dismiss',
+  'explorer.transfer.exists', 'explorer.transfer.replace', 'explorer.transfer.keepBoth', 'explorer.transfer.skip',
+  'explorer.transfer.applyAll', 'explorer.transfer.error.tooMany',
+  'explorer.transfer.fetching', 'explorer.transfer.readyToDrag', 'explorer.transfer.downloading', 'explorer.transfer.saved',
+  'explorer.downloadTo',
+];
+
 describe('explorer translations', () => {
   const KEYS: TranslationKey[] = [
     'shortcutAction.toggleExplorer', 'surfaceLabel.code',
@@ -55,6 +66,8 @@ describe('explorer translations', () => {
     'explorer.baselineGit', 'explorer.baselineGitHint',
     'explorer.baselineSnapshot', 'explorer.baselineSnapshotHint',
     // Editing the code surface.
+    // Copying files dropped on the tree.
+    ...TRANSFER_KEYS,
     'code.edit', 'code.readOnlyHint', 'code.save', 'code.revert',
     'code.unsaved', 'code.reload', 'code.conflictBody',
   ];
@@ -78,6 +91,26 @@ describe('explorer translations', () => {
       // which looks like a rendering bug rather than a translation one, so it
       // is worth failing the build over.
       expect(DICTIONARIES[lang]?.['explorer.changedFiles'], lang).toContain('{count}');
+    }
+  });
+
+  it('keeps the placeholders the transfer bar substitutes at render', () => {
+    const needs: Record<string, string[]> = {
+      'explorer.transfer.progress': ['{done}', '{total}', '{size}'],
+      'explorer.transfer.done': ['{count}'],
+      'explorer.transfer.partial': ['{count}'],
+      'explorer.transfer.exists': ['{name}'],
+      'explorer.transfer.fetching': ['{name}', '{size}'],
+      'explorer.transfer.readyToDrag': ['{name}'],
+      'explorer.transfer.downloading': ['{name}', '{size}'],
+      'explorer.transfer.saved': ['{name}'],
+    };
+    for (const lang of SUPPORTED_LANGUAGES) {
+      for (const [key, placeholders] of Object.entries(needs)) {
+        for (const placeholder of placeholders) {
+          expect(DICTIONARIES[lang]?.[key as TranslationKey], `${lang}:${key}`).toContain(placeholder);
+        }
+      }
     }
   });
 });

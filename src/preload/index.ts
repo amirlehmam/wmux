@@ -4,6 +4,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
   type AgentViewerBridge, type AgentViewerEvent,
+  type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import type { BrowserHistory } from '../shared/browser-history';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -514,6 +515,53 @@ contextBridge.exposeInMainWorld('wmux', {
     // it means. Resolves to the accepted Windows path, or null.
     reportOsc7: (surfaceId: string, data: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_REPORT_OSC7, surfaceId, data),
+    // Copy files dropped on the explorer into one of its folders. `destRelPath` is
+    // RELATIVE to the pane's root ('' = the root itself). The files are real
+    // File objects: only the preload can turn one into a path (webUtils), and a
+    // renderer that could pass its own path strings would have a way to send any
+    // file of this machine anywhere the explorer reaches. Resolves at once with a
+    // job id (or the reason nothing started); the copy itself reports through
+    // `onTransferProgress`.
+    // Dragging an entry OUT of the tree. A surface and a RELATIVE path: main resolves it through the jail (a
+    // Windows or WSL entry, dragged by the OS from where it is) or fetches it from the host first (an ssh
+    // file, dragged from a temp copy once it has been fetched).
+    drag: {
+      start: (surfaceId: string, relPath: string): void =>
+        ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_START, surfaceId, relPath),
+      // The button was let go: a file still being fetched for this drag is no longer waited for.
+      release: (): void => ipcRenderer.send(IPC_CHANNELS.EXPLORER_DRAG_RELEASE),
+    },
+    // "Download to…" for an ssh file: main asks for the folder in the system's own dialog. Resolves with
+    // `{ started: true }`, `{ canceled: true }` (the dialog was closed) or the reason nothing started.
+    download: (surfaceId: string, relPath: string): Promise<{ started: true } | { canceled: true } | ExplorerListError> =>
+      ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_DOWNLOAD, surfaceId, relPath),
+    transfer: {
+      start: (surfaceId: string, destRelPath: string, files: File[]): Promise<ExplorerTransferStart> => {
+        const paths: string[] = [];
+        let unreadable = 0;
+        for (const file of Array.isArray(files) ? files : []) {
+          try {
+            const localPath = webUtils.getPathForFile(file);
+            if (localPath) paths.push(localPath);
+            else unreadable++;
+          } catch {
+            // Not a dropped File: it names no path.
+            unreadable++;
+          }
+        }
+        // An item with no path is one Windows made up for the drop (the contents of an opened zip, an
+        // attachment): it is not a file on disk, so it is counted and reported, never silently left out.
+        return ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_START, surfaceId, destRelPath, paths, unreadable);
+      },
+      cancel: (jobId: string): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_CANCEL, jobId),
+      resolve: (jobId: string, action: ExplorerConflictAction, applyToAll: boolean): Promise<boolean> =>
+        ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_TRANSFER_RESOLVE, jobId, action, applyToAll),
+      onProgress: (callback: (progress: ExplorerTransferProgress) => void): (() => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, progress: ExplorerTransferProgress) => callback(progress);
+        ipcRenderer.on(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, handler);
+        return () => ipcRenderer.removeListener(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, handler);
+      },
+    },
   },
   code: {
     // Same rule as `explorer` above: a surfaceId and a RELATIVE path, never an

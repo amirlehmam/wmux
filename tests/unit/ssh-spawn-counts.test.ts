@@ -6,7 +6,12 @@ import {
   remoteCreateEntry,
   remoteListDir,
   remoteReadCodeFile,
+  remoteReadRange,
+  remoteStatFile,
+  remoteUploadFile,
+  remoteUploadMkdir,
   remoteWriteCodeFile,
+  UPLOAD_CHUNK_BYTES,
   type RemoteDeps,
 } from '../../src/main/ssh-explorer';
 import { runSsh } from '../../src/main/ssh-exec';
@@ -101,6 +106,40 @@ describe.skipIf(!hasPosixTools(['git', 'gnu-find', 'stat-c', 'mktemp']))('remote
       if ('error' in read) throw new Error(read.error);
       const result = await measure(() => remoteWriteCodeFile(targetAt(repo), 'src/index.ts', 'export {};\n', read.mtimeMs, deps()));
       expect(result).toEqual({ spawns: 2, peak: 1 });
+    });
+
+    it('(d1) sizing a file for a drag out is one spawn, and each piece of it one more', async () => {
+      expect(await measure(() => remoteStatFile(targetAt(repo), 'a.txt', deps()))).toEqual({ spawns: 1, peak: 1 });
+      expect(await measure(() => remoteReadRange(targetAt(repo), 'a.txt', 0, 100, deps()))).toEqual({ spawns: 1, peak: 1 });
+    });
+
+    describe('dropping files in', () => {
+      const upload = (name: string, bytes: number) => {
+        const file = path.join(tmp, `drop-${name}`);
+        fs.writeFileSync(file, Buffer.alloc(bytes, 1));
+        return remoteUploadFile(targetAt(repo), {
+          srcPath: file, dirRel: 'src', name, replace: false, signal: new AbortController().signal,
+          onBytes: () => undefined, clash: async () => null,
+        }, deps());
+      };
+      afterAll(() => {
+        for (const name of ['spawn-small.bin', 'spawn-empty.bin', 'spawn-big.bin']) fs.rmSync(path.join(repo, 'src', name), { force: true });
+      });
+
+      it('(u1) a file that fits one chunk, and (u2) an empty one: the chunk and the finish, two sequential spawns', async () => {
+        expect(await measure(() => upload('spawn-small.bin', 100))).toEqual({ spawns: 2, peak: 1 });
+        expect(await measure(() => upload('spawn-empty.bin', 0))).toEqual({ spawns: 2, peak: 1 });
+      });
+
+      it('(u3) a larger file costs one spawn per chunk plus the finish, never more than one at a time', async () => {
+        const bytes = UPLOAD_CHUNK_BYTES * 2 + 1;
+        expect(await measure(() => upload('spawn-big.bin', bytes))).toEqual({ spawns: 4, peak: 1 });
+      }, 30_000);
+
+      it('(u4) making a folder for a dropped folder: one spawn', async () => {
+        expect(await measure(() => remoteUploadMkdir(targetAt(repo), 'src', 'spawn-dir', deps()))).toEqual({ spawns: 1, peak: 1 });
+        fs.rmSync(path.join(repo, 'src', 'spawn-dir'), { recursive: true, force: true });
+      });
     });
 
     it('(i) identical listings in flight at once share one spawn', async () => {

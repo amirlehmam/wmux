@@ -112,9 +112,24 @@ and stop, to the console and `%APPDATA%\wmux\logs\main.log`:
 
 `loc=ssh|wsl` is where the call ran, `prio=fg|bg` who asked, `wait` the ms queued behind the cap, `via=worker|spawn`
 which way it travelled (only where a worker is in play) and `cold=1` that it had to start, or wait for the
-start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `create`, `rename`, `delete`,
+start of, a worker. `op` is from a fixed list (`list`, `read`, `write`, `upload`, `download`, `transfer`, `create`, `rename`, `delete`,
 `git:batch`, `git:fingerprint`, `git:<subcommand>`). A worker start's `reason` is `first`, `click`, `warm` or
 `restart`; a stop's is `idle`, `timeout`, `protocol`, `clear`, `quit`, `exit` or `closed-by-peer`.
+
+A copy into or out of the explorer also writes one `op=transfer` line when it ends, with counts only:
+
+    ssh-trace op=transfer dir=in sources=1 nopath=0 srcdirs=0 srczips=1 srczipdirs=0 srctemp=0 dirs=0 files=1 bytes=7 skipped=0 failed=0 err=none state=done ms=412
+
+`sources` is what the user dropped (a folder is one), `nopath` the dropped items that were not files on disk (Windows
+makes those up for the contents of an opened zip or an attachment; they are skipped, and a drop of nothing else says
+so in the bar), `srcdirs`/`srczips`/`srczipdirs` how many sources were folders, were named `*.zip`, or were folders
+named `*.zip`, and `srctemp` how many sat in the system temp folder or an archiver's extraction folder (Windows'
+own zip folder unpacks to `%TEMP%\Temp1_<name>.zip`, 7-Zip to `7zE…`, WinRAR to `Rar$…`: what a file dragged out of
+an archive's window looks like); `dirs`/`files`/`bytes` what was found under them, and `err` the first reason a file or the job failed
+(`none` when nothing did). It answers "what did the copy actually receive?":
+a `.zip` dropped from a normal folder is `sources=1 srczips=1 srctemp=0 files=1`; `srctemp>0`, or `srczipdirs>0`, or
+a count of files far above what was dropped, means the items were unpacked by Windows or an archiver before they
+reached wmux, and wmux copies them as they arrived (it never unpacks an archive itself).
 
 A line never holds a path, file name, content, host or distro name, argument vector or stderr, so it can
 be pasted into an issue.
@@ -143,6 +158,78 @@ persistent `wsl.exe` per distro serves the reads. It differs in a few places:
 - a save through wmux into the distro invalidates its snapshot (`noteWslWrite`).
 
 The explorer's own listing and reading of a WSL folder is not on this layer; see `wsl-explorer.md`.
+
+## Dropping files into the explorer
+
+Files and folders dragged from Windows Explorer onto the folder view are copied into the folder under the
+cursor (a file row means the folder holding it, the empty space below the tree the root). It works the same on a
+Windows folder, a WSL folder and an ssh workspace; `explorer-transfer.ts` is the one engine and each place is a
+`TransferBackend` (`explorer-transfer-backend.ts`).
+
+- **It never holds the window.** The drop is answered with a job id at once and the copy runs in the main
+  process. Progress (files, bytes, the name of the file being copied, never a path) is pushed to the window that
+  started it at most every 100 ms; the bar under the tree has a Cancel.
+- **Names that exist are asked about, never overwritten.** Replace, Keep both (`name (1).ext`) or Skip, with "do this
+  for all conflicts". A dropped folder merges into a folder of the same name; only files inside it can clash. The
+  answer is accepted only while the job is waiting for one, and only from the window that started it. A name that
+  appears between the check and the write is caught again at the last step and asked about the same way.
+- **A Cancel stops after the file in flight, and never undoes what is already copied.** The file being written leaves
+  no trace (its temp file is removed), but the files and folders a cancelled drop had finished stay where they are:
+  cancelling a large folder leaves a partial copy of it. There is no rollback.
+- **Where a drop lands is the folder under the cursor,** which the tree highlights while you drag (a file row means the
+  folder holding it), not the row that is selected; anywhere else in the panel it is the root.
+- **Archives stay files.** Electron patches `fs` in the main process so that a path ending in `.asar` is read as a
+  folder (and a malformed one throws "Invalid package"). The code that copies, downloads and fetches files takes
+  its `fs` from `raw-fs.ts` (Electron's `original-fs`), so a dropped `app.asar`, or a folder holding one, is copied as
+  the file it is and not walked into. The explorer's own listing (`explorer-fs.ts`) still uses the patched `fs`, so a
+  folder that holds a broken `.asar` can fail to list (`read failed: Invalid package`).
+- **What is copied.** Regular files and folders. Links, junctions and anything else are skipped and counted, and a
+  dropped folder is walked without crossing a link. One file failing does not end the batch; an unreachable host
+  does. The copy keeps a file's modified time on Windows and WSL folders.
+- **The jail is the explorer's.** The destination is a relative folder under the pane's root, resolved through
+  `resolveInRoot` for every file (a link swapped in for a folder between two files is refused), or through the
+  remote jail walk for an ssh workspace. The window sends `File` objects, not paths: only the preload can turn one
+  into a path.
+- **Windows and WSL folders** are written through the file system (the WSL share for a WSL folder): a hidden temp
+  file next to the target, then a rename, so a reader never sees half a file. A WSL folder starts its git polls'
+  back-off over afterwards, as a save does.
+- **ssh workspaces** send the file in 1 MiB chunks to a hidden `.wmux-upload.<id>` file in the destination folder
+  and finish it with a rename (without Replace, a hard link that fails when the name exists). Each chunk is one
+  `write` request, so it goes through the gate and is never re-run on a guess: when an answer is lost the temp file's size says
+  whether the chunk landed, and only a chunk that did not is sent again, once. A chunk is only appended at the exact
+  offset the temp file has reached. The trace shows each request as `op=upload`.
+
+### Dragging entries out
+
+Rows of the folder view can be dragged out to Windows Explorer, the desktop or another app. The operating system
+drags files that exist on this machine, so both kinds of entry become one:
+
+- **Windows and WSL folders**: the entry already is a file (or folder) here. The window cancels its own drag and
+  main starts the OS drag (`webContents.startDrag`) from the path `resolveInRoot` gives, never from one the window
+  named. A WSL folder is dragged from its share path. A link is not draggable.
+- **ssh workspaces** (files only): the file is not here, so it is fetched first into a private temp copy, in 1 MiB
+  `download` requests (`op=download` in the trace), behind the bar ("Getting … to drag out"). If the mouse button is
+  still held when the file arrives, the drag begins there and then (the bar entry goes away); if it was let go first,
+  the bar says the file is ready and the next drag goes out from the copy at once. A drag that has left the window is
+  the operating system's and takes only files that exist, so a file cannot be pulled "when the drop lets go": that
+  would need a native virtual-file provider, which Electron does not offer. Copies live in
+  `%TEMP%\wmux-drag\<random>\<safe name>`, one folder per fetch; they are bounded (2 GB for a file, 4 GB in all, the
+  one used longest ago goes first), trusted for five minutes (a file that changed on the host is fetched again),
+  refused if the file shrinks under the copy, removed with their window and at quit, and a folder an earlier run
+  left is cleared at the next start. Nothing listens on a port.
+- **Download to…** (right-click an ssh file): the system's folder dialog opens in main, so the destination is the
+  user's choice and nothing the window sends; the file is copied there behind the bar ("Downloading …", then "Saved
+  …", with a Cancel). It goes to a hidden temp file in that folder and is renamed into place, so a Cancel or a failure
+  leaves nothing behind; a name that is already there is never replaced (the copy takes `name (1).ext`). It is the way
+  to get a large ssh file out without holding the mouse.
+- A folder of an ssh workspace cannot be dragged out: it would have to be fetched whole first.
+
+Cost, which `ssh-spawn-counts.test.ts` pins: a file of one chunk or less is two spawns (the chunk and the finish),
+every further chunk one more, a folder made for a dropped folder one. Dragging a file out costs one spawn to size it and one per 1 MiB piece.
+
+Throughput: every request is a round trip through `wsl.exe` and ssh, so a copy runs at about the size of one
+request per round trip: measured at roughly 2 MiB/s for uploads on one machine (about 0.4–0.6 s per 1 MiB chunk,
+against 30–100 ms for a listing). A copy into a WSL folder goes through the file share and does not pay that.
 
 ## What the argv validation is not
 
