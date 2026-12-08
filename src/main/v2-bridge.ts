@@ -314,6 +314,27 @@ const SPECS: Record<string, BridgeSpec> = {
   },
 };
 
+/**
+ * Whether a bridge call needs the caller's surface located before it runs.
+ *
+ * Locating is an `executeJavaScript` round trip of its own, queued on the same
+ * renderer thread as the call itself (#484): under load from many streaming
+ * panes it doubled the wait of `list-workspaces` and friends. With a single
+ * window, the call goes to that window whatever the probe says, so the probe
+ * only matters for a caller-scoped method that still needs the caller's
+ * workspace, one the caller did not name.
+ */
+export function needsCallerProbe(spec: { callerScoped?: boolean }, params: any, windowCount: number): boolean {
+  if (windowCount !== 1) return true;
+  return !!spec.callerScoped && !params?.workspaceId;
+}
+
+function bridgeTarget(spec: BridgeSpec, params: any): Promise<CallerTarget<BrowserWindow> | null> {
+  const live = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+  if (!needsCallerProbe(spec, params, live.length)) return Promise.resolve({ win: live[0] });
+  return targetForCaller(params?.caller);
+}
+
 function runBridge(spec: BridgeSpec, params: any, respond: Respond, respondError: RespondError): void {
   (async () => {
     try {
@@ -323,7 +344,7 @@ function runBridge(spec: BridgeSpec, params: any, respond: Respond, respondError
         params = spec.prepare(params);
         if (typeof params?.error === 'string') { respondError(-32602, params.error); return; }
       }
-      const target = await targetForCaller(params?.caller);
+      const target = await bridgeTarget(spec, params);
       if (!target) {
         if (spec.emptyOnNoWindow !== undefined) { respond(spec.emptyOnNoWindow); return; }
         respondError(-32000, 'No window');

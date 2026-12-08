@@ -6,6 +6,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type AgentViewerBridge, type AgentViewerEvent,
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
+import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { BrowserHistory } from '../shared/browser-history';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
 import type { DictationBridge, DictationCommand, DictationState } from '../shared/dictation';
@@ -53,6 +54,17 @@ const terminalHistory: TerminalHistoryBridge = {
   },
 };
 
+const ptyData = createIdDispatcher<string>((handler) => {
+  const listener = (_event: Electron.IpcRendererEvent, ptyId: string, data: string) => handler(ptyId, data);
+  ipcRenderer.on(IPC_CHANNELS.PTY_DATA, listener);
+  return () => ipcRenderer.removeListener(IPC_CHANNELS.PTY_DATA, listener);
+});
+const ptyExit = createIdDispatcher<number>((handler) => {
+  const listener = (_event: Electron.IpcRendererEvent, ptyId: string, code: number) => handler(ptyId, code);
+  ipcRenderer.on(IPC_CHANNELS.PTY_EXIT, listener);
+  return () => ipcRenderer.removeListener(IPC_CHANNELS.PTY_EXIT, listener);
+});
+
 contextBridge.exposeInMainWorld('wmux', {
   dictation: {
     command: (command: DictationCommand) => ipcRenderer.invoke(IPC_CHANNELS.DICTATION_COMMAND, command),
@@ -77,20 +89,10 @@ contextBridge.exposeInMainWorld('wmux', {
       ipcRenderer.send(IPC_CHANNELS.PTY_KILL, id),
     has: (id: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PTY_HAS, id),
-    onData: (id: string, callback: (data: string) => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, ptyId: string, data: string) => {
-        if (ptyId === id) callback(data);
-      };
-      ipcRenderer.on(IPC_CHANNELS.PTY_DATA, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PTY_DATA, handler);
-    },
-    onExit: (id: string, callback: (code: number) => void) => {
-      const handler = (_event: Electron.IpcRendererEvent, ptyId: string, code: number) => {
-        if (ptyId === id) callback(code);
-      };
-      ipcRenderer.on(IPC_CHANNELS.PTY_EXIT, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.PTY_EXIT, handler);
-    },
+    // One channel listener each, dispatching by surface id (#484): with one
+    // listener per terminal, every batch of every pane ran N handlers.
+    onData: (id: string, callback: (data: string) => void) => ptyData.subscribe(id, callback),
+    onExit: (id: string, callback: (code: number) => void) => ptyExit.subscribe(id, callback),
   },
   system: {
     platform: 'win32' as const,
