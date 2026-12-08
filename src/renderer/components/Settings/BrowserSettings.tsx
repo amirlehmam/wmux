@@ -1,5 +1,6 @@
 import { useStore } from '../../store';
 import { useT } from '../../i18n';
+import { BROWSER_HIBERNATE_MAX_MINUTES, clampHibernateMinutes } from '../../utils/browser-hibernation';
 
 export default function BrowserSettings() {
   const t = useT();
@@ -104,6 +105,31 @@ export default function BrowserSettings() {
         {t(
           'settings.browser.mouseAppLinksHint',
           'In a pane whose program uses the mouse (OpenCode, vim with mouse on), a plain click belongs to that program. Ctrl+click opens the link with the setting above.',
+        )}
+      </p>
+
+      <div className="settings-divider" />
+      <h3 className="settings-section-title">{t('settings.browser.memorySection', 'Memory')}</h3>
+
+      <div className="settings-row">
+        <label className="settings-label" htmlFor="browser-hibernate-after">
+          {t('settings.browser.hibernateAfter', 'Hibernate hidden browsers after (minutes)')}
+        </label>
+        <input
+          id="browser-hibernate-after"
+          type="number"
+          className="settings-input settings-input--narrow"
+          value={browserPrefs.hibernateHiddenAfterMinutes}
+          min={0}
+          max={BROWSER_HIBERNATE_MAX_MINUTES}
+          step={1}
+          onChange={(e) => setBrowserPrefs({ hibernateHiddenAfterMinutes: clampHibernateMinutes(e.target.value) })}
+        />
+      </div>
+      <p className="settings-hint">
+        {t(
+          'settings.browser.hibernateAfterHint',
+          'A browser tab or panel you have not looked at for this long closes its page process, and reloads its page when you show it again. Back/Forward survive; scroll position and unsaved form input do not. While hibernated, `wmux browser` commands cannot reach it. 0 keeps every browser loaded.',
         )}
       </p>
 

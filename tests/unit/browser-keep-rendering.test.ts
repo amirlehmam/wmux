@@ -232,7 +232,7 @@ describe('every parent that hides a browser pane says so', () => {
   it('a split-tree pane gets the same visibility its layer uses', () => {
     const pane = read('renderer/components/SplitPane/PaneWrapper.tsx');
     expect(pane).toMatch(/visibility: isVisible \? 'visible' : 'hidden'/);
-    expect(pane).toMatch(/<BrowserPane[\s\S]*?visible=\{isVisible\}/);
+    expect(pane).toMatch(/<(?:Hibernating)?BrowserPane[\s\S]*?visible=\{isVisible\}/);
   });
 
   it('the browser panel hides inactive workspaces with visibility, never display:none', () => {

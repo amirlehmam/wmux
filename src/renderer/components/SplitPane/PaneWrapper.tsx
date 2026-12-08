@@ -4,7 +4,7 @@ import { workspaceFallbackCwd } from '../../../shared/paths';
 import { activeTerminalShell, findLeaf, splitNode } from '../../store/split-utils';
 import { isPaneLocked, isPaneSizeLocked } from '../../store/pane-lock';
 import KeptAliveTerminal from '../Terminal/KeptAliveTerminal';
-import BrowserPane from '../Browser/BrowserPane';
+import HibernatingBrowserPane from '../Browser/HibernatingBrowserPane';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
 import MarkdownPane from '../Markdown/MarkdownPane';
 import DiffPane from '../Diff/DiffPane';
@@ -299,7 +299,8 @@ export default function PaneWrapper({
             />
           )}
           {surface.type === 'browser' && (
-            <BrowserPane
+            <HibernatingBrowserPane
+              hibernateAfterMinutes={browserPrefs.hibernateHiddenAfterMinutes}
               surfaceId={surface.id}
               workspaceId={workspaceId}
               // The layer above hides it; BrowserPane needs to know so a pane
