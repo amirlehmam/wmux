@@ -1698,6 +1698,17 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // the preload could read off real File objects); main picks the root or the ssh target itself,
   // exactly as for a listing, and answers with a job id while the copy runs in the background.
   const transferOwners = new WeakSet<Electron.WebContents>();
+  // Nobody is left to answer a conflict or to see the result: stop what this window started, and remove
+  // its drag copies. Every handler that can start a job or a copy registers it, not only the drop: a window
+  // that only dragged out or used Download to… left up to 4 GB of copies in %TEMP% until quit.
+  const watchTransferOwner = (sender: Electron.WebContents): void => {
+    if (transferOwners.has(sender)) return;
+    transferOwners.add(sender);
+    sender.once('destroyed', () => {
+      cancelTransfersOf(sender.id);
+      dragCacheInstance?.forgetOwner(sender.id);
+    });
+  };
   ipcMain.handle(
     IPC_CHANNELS.EXPLORER_TRANSFER_START,
     async (event, surfaceId: unknown, destRelPath: unknown, paths: unknown, unreadable: unknown) => {
@@ -1711,14 +1722,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         if ('error' in root) return root;
         backend = localBackend(root.realRoot, (inside) => noteWslWrite(inside)); // a drop into a WSL folder starts its polls' back-off over
       }
-      if (!transferOwners.has(sender)) {
-        transferOwners.add(sender);
-        // Nobody is left to answer a conflict or to see the result: stop what this window started.
-        sender.once('destroyed', () => {
-          cancelTransfersOf(sender.id);
-          dragCacheInstance?.forgetOwner(sender.id);
-        });
-      }
+      watchTransferOwner(sender);
       return startTransfer({
         ownerId: sender.id,
         surfaceId: surfaceId as string,
@@ -1745,12 +1749,23 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // Drags that are waiting for their file: the user pressed, moved, and is still holding. When the fetch ends the
   // drag begins there and then; let go first and the copy just waits for the next drag.
   const waitingDrags = new Set<string>();
+  // The press each window is still holding, recorded BEFORE the first await of a drag start: a release that
+  // lands while main is still asking the window for the ssh target would otherwise find no waiting drag to
+  // clear, and a long fetch would then start a drag with the button already up, dropping the file wherever
+  // the cursor happened to be.
+  const heldPress = new Map<number, number>();
+  let pressSeq = 0;
+  const stillHeld = (senderId: number, press: number): boolean => heldPress.get(senderId) === press;
   ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_RELEASE, (event) => {
+    heldPress.delete(event.sender.id);
     const mine = `${event.sender.id}\0`;
     for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);
   });
   ipcMain.on(IPC_CHANNELS.EXPLORER_DRAG_START, async (event, surfaceId: unknown, relPath: unknown) => {
     const sender = event.sender;
+    const press = ++pressSeq;
+    heldPress.set(sender.id, press);
+    watchTransferOwner(sender);
     try {
       const target = await remoteTargetFor(surfaceId, sender);
       if (target) {
@@ -1758,7 +1773,8 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         if (!Array.isArray(segments) || segments.length === 0) return;
         // The file as the host knows it, and the window that asked: the same file asked twice is one copy.
         const key = `${sender.id}\0${remoteFilePath(target, segments)}`;
-        waitingDrags.add(key);
+        // Released during the await: still fetch, so the next drag goes out at once, but start none now.
+        if (stillHeld(sender.id, press)) waitingDrags.add(key);
         const answer = dragCache().request(
           key,
           sender.id,
@@ -1779,15 +1795,14 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
           // The fetch ended well: begin the drag now if the user is still holding for it.
           (copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),
         );
-        if (answer.state === 'ready') {
-          waitingDrags.delete(key);
+        if (answer.state === 'ready' && waitingDrags.delete(key)) {
           startLocalDrag(sender, answer.path, dragIcon());
         }
         return;
       }
       // `explorerRootFor` refuses an ssh pane, so a remote entry can never be dragged from a local path.
       const resolved = await resolveExplorerPath(surfaceId, relPath, sender, 'any');
-      if ('error' in resolved) return;
+      if ('error' in resolved || !stillHeld(sender.id, press)) return;
       startLocalDrag(sender, resolved.abs, dragIcon());
     } catch (err) {
       console.error('[explorer-drag] drag-start failed:', err instanceof Error ? err.message : err);
@@ -1798,6 +1813,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // sends says where a file lands; the window names the surface and the relative path of the file.
   ipcMain.handle(IPC_CHANNELS.EXPLORER_DOWNLOAD, async (event, surfaceId: unknown, relPath: unknown) => {
     const sender = event.sender;
+    watchTransferOwner(sender);
     const target = await remoteTargetFor(surfaceId, sender);
     if (!target) return { error: 'Not available for a local workspace', code: 'invalid_path' as const };
     const segments = remoteRelSegments(relPath);

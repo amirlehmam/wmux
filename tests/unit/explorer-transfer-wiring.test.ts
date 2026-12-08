@@ -41,9 +41,16 @@ describe('the copy handlers in ipc-handlers.ts', () => {
   });
 
   it('a window that closes stops what it started, once per window', () => {
-    expect(start).toContain("sender.once('destroyed', () => {");
-    expect(start).toContain('cancelTransfersOf(sender.id);');
-    expect(start).toContain('transferOwners');
+    const watch = handlers.slice(handlers.indexOf('const watchTransferOwner = '), handlers.indexOf('ipcMain.handle(', handlers.indexOf('const watchTransferOwner = ')));
+    expect(watch).toContain('if (transferOwners.has(sender)) return;');
+    expect(watch).toContain("sender.once('destroyed', () => {");
+    expect(watch).toContain('cancelTransfersOf(sender.id);');
+    expect(watch).toContain('dragCacheInstance?.forgetOwner(sender.id);');
+    // Every way in registers it, not only the drop: a window that only dragged out or used Download to…
+    // kept its copies in %TEMP% until quit.
+    for (const channel of ['EXPLORER_TRANSFER_START', 'EXPLORER_DRAG_START', 'EXPLORER_DOWNLOAD']) {
+      expect(handlerBody(channel)).toContain('watchTransferOwner(sender);');
+    }
   });
 
   it('progress goes only to the window that started the job, and only while it exists', () => {
@@ -108,7 +115,7 @@ describe('dragging out: main', () => {
 
   it('a local entry is dragged from the jail\'s path, which refuses an ssh pane, never from a path the window gave', () => {
     expect(start).toContain("resolveExplorerPath(surfaceId, relPath, sender, 'any')");
-    expect(start).toContain("if ('error' in resolved) return;");
+    expect(start).toContain("if ('error' in resolved || !stillHeld(sender.id, press)) return;");
     expect(start).toContain('startLocalDrag(sender, resolved.abs');
     expect(start).not.toMatch(/startLocalDrag\([^)]*relPath/);
     // the jailed local path is only reached for a surface that is not remote
@@ -123,10 +130,14 @@ describe('dragging out: main', () => {
     expect(remote).toContain('remoteReadRange(target, relPath, offset, length)');
     expect(remote).toContain('onCancel: cancel');
     expect(remote).toContain('sender.send(IPC_CHANNELS.EXPLORER_TRANSFER_PROGRESS, progress)');
-    expect(remote).toContain("if (answer.state === 'ready') {");
+    expect(remote).toContain("if (answer.state === 'ready' && waitingDrags.delete(key)) {");
     expect(remote).toContain('startLocalDrag(sender, answer.path, dragIcon());');
     // a drag still being held when the fetch ends begins there and then; one let go before it does not
-    expect(remote).toContain('waitingDrags.add(key);');
+    expect(remote).toContain('if (stillHeld(sender.id, press)) waitingDrags.add(key);');
+    // the press is recorded before the first await, so a release that lands during it is not lost
+    expect(start.indexOf('heldPress.set(sender.id, press);')).toBeGreaterThan(-1);
+    expect(start.indexOf('heldPress.set(sender.id, press);')).toBeLessThan(start.indexOf('await '));
+    expect(handlerBody('EXPLORER_DRAG_RELEASE')).toContain('heldPress.delete(event.sender.id);');
     expect(remote).toContain('(copy) => waitingDrags.delete(key) && !sender.isDestroyed() && startLocalDrag(sender, copy, dragIcon()),');
     expect(start).toContain('for (const key of [...waitingDrags]) if (key.startsWith(mine)) waitingDrags.delete(key);'.slice(0,0));
     // a copy that is not ready is not dragged
@@ -137,7 +148,8 @@ describe('dragging out: main', () => {
     expect(handlers).toContain("new DragCache({ root: path.join(app.getPath('temp'), 'wmux-drag') })");
     expect(handlers).toContain('created.sweepStale();');
     expect(handlers).toContain("app.once('will-quit', () => created.dispose());");
-    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('dragCacheInstance?.forgetOwner(sender.id)');
+    expect(handlers).toContain('dragCacheInstance?.forgetOwner(sender.id)');
+    expect(handlerBody('EXPLORER_TRANSFER_START')).toContain('watchTransferOwner(sender);');
   });
 
   it('makes the cache on the first ssh drag, never while the handlers are registered', () => {
