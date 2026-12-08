@@ -588,6 +588,15 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     event.sender.setZoomFactor(zoom);
     syncTitleBarOverlay(win, zoom);
   });
+  // Ctrl+0 (#493): a window left zoomed out had no way back, since Ctrl+wheel
+  // and Ctrl+0 zoom the pane. The renderer sends this with the pane reset.
+  ipcMain.on(IPC_CHANNELS.WINDOW_ZOOM_RESET, (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || win.webContents !== event.sender) return;
+    if (event.sender.getZoomFactor() === 1) return;
+    event.sender.setZoomFactor(1);
+    syncTitleBarOverlay(win, 1);
+  });
 
   // Toggle DevTools for the renderer window
   ipcMain.on('toggle-devtools', (event) => {

@@ -885,6 +885,8 @@ export const IPC_CHANNELS = {
   PANE_FOCUS: 'pane:focus',
   PANE_ZOOM: 'pane:zoom',
   WINDOW_ZOOM: 'window:zoom',
+  /** Back to 100 % (#493): Ctrl+0 resets the window along with the focused pane. */
+  WINDOW_ZOOM_RESET: 'window:zoom-reset',
   PANE_LIST: 'pane:list',
   // Notification
   NOTIFICATION_FIRE: 'notification:fire',

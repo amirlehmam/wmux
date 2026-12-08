@@ -63,3 +63,30 @@ it('routes Ctrl+Shift+wheel to the window zoom callback', () => {
   expect(pane).not.toHaveBeenCalled();
   dispose();
 });
+
+it('leaves Ctrl+wheel and a pinch to the terminal when zoom is turned off (#493)', () => {
+  const terminal = document.createElement('div');
+  document.body.append(terminal);
+  const forward = vi.fn();
+  terminal.addEventListener('wheel', forward);
+  const zoom = vi.fn();
+  const windowZoom = vi.fn();
+  let enabled = false;
+  const dispose = installWheelZoom(document, zoom, windowZoom, () => enabled);
+  const wheel = (shiftKey = false) => {
+    const event = new WheelEvent('wheel', { ctrlKey: true, shiftKey, deltaY: 120, bubbles: true, cancelable: true });
+    terminal.dispatchEvent(event);
+    return event;
+  };
+  expect(wheel().defaultPrevented).toBe(false);
+  expect(wheel(true).defaultPrevented).toBe(false);
+  expect(zoom).not.toHaveBeenCalled();
+  expect(windowZoom).not.toHaveBeenCalled();
+  expect(forward).toHaveBeenCalledTimes(2);
+  // Read per event: turning it back on applies at once.
+  enabled = true;
+  expect(wheel().defaultPrevented).toBe(true);
+  expect(zoom).toHaveBeenCalledTimes(1);
+  dispose();
+  terminal.remove();
+});

@@ -101,6 +101,7 @@ import { trackGuestContextMenu } from './browser-tools';
 import { reportExplorerCwd } from './explorer-roots';
 import { ensurePowerShellShim } from './powershell-shim';
 import { installPageZoom } from './webcontents-zoom';
+import { installAppMenu } from './app-menu';
 import { loadSettings } from './settings-store';
 import { translateKeyName } from './pty-keys';
 import { initRemoteConsole, getRemoteConsole, handleRemoteConsoleV2 } from './remote-console';
@@ -1640,6 +1641,8 @@ app.whenReady().then(async () => {
   });
 
   hardenWebContents();
+  // Electron's default menu without its zoom items (#493); see app-menu.ts.
+  installAppMenu();
   fixDashboardContentType();
 
   // Find out whether PowerShell will run the .ps1 shim before the renderer asks

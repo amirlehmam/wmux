@@ -618,6 +618,7 @@ export default function App() {
       if (paneId) adjustPaneZoom(paneId, deltaY);
     },
     (deltaY) => window.wmux?.system?.zoom?.(deltaY),
+    () => useStore.getState().terminalPrefs.wheelZoom !== false,
   ), [adjustPaneZoom, focusedPaneId]);
   const [zoomedPaneId, setZoomedPaneId] = useState<PaneId | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);

@@ -3,9 +3,18 @@
  * pane callback gets the event target, so the caller can zoom the pane under
  * the pointer the way Windows Terminal does (#420).
  */
-export function installWheelZoom(target: Document, zoom: (deltaY: number, target: EventTarget | null) => void, windowZoom?: (deltaY: number) => void): () => void {
+export function installWheelZoom(
+  target: Document,
+  zoom: (deltaY: number, target: EventTarget | null) => void,
+  windowZoom?: (deltaY: number) => void,
+  /** Settings → Terminal → Mouse (#493). Read per event, so a change applies at once. */
+  enabled: () => boolean = () => true,
+): () => void {
   const onWheel = (event: WheelEvent) => {
     if (!event.ctrlKey || event.altKey || event.metaKey || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
+    // Off: the wheel goes on to the terminal as a plain scroll, and nothing
+    // zooms, since main never zooms the window on a host zoom-changed.
+    if (!enabled()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.shiftKey && windowZoom) windowZoom(event.deltaY);

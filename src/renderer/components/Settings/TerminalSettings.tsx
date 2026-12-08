@@ -488,6 +488,40 @@ export default function TerminalSettings() {
         )}
       </p>
 
+      <div className="settings-row">
+        <label className="settings-label" htmlFor="terminal-copy-on-select">{t('settings.terminalPanel.copyOnSelect', 'Copy on select')}</label>
+        <input
+          id="terminal-copy-on-select"
+          type="checkbox"
+          className="settings-toggle"
+          checked={terminalPrefs.copyOnSelect === true}
+          onChange={(e) => setTerminalPrefs({ copyOnSelect: e.target.checked })}
+        />
+      </div>
+      <p className="settings-hint">
+        {t(
+          'settings.terminalPanel.copyOnSelectHint',
+          'Releasing the mouse after selecting text copies it, as in Windows Terminal and PuTTY: drag, double-click a word or triple-click a line. In apps that use the mouse (vim, tmux), select with Shift held.',
+        )}
+      </p>
+
+      <div className="settings-row">
+        <label className="settings-label" htmlFor="terminal-wheel-zoom">{t('settings.terminalPanel.wheelZoom', 'Zoom with Ctrl+wheel and pinch')}</label>
+        <input
+          id="terminal-wheel-zoom"
+          type="checkbox"
+          className="settings-toggle"
+          checked={terminalPrefs.wheelZoom !== false}
+          onChange={(e) => setTerminalPrefs({ wheelZoom: e.target.checked })}
+        />
+      </div>
+      <p className="settings-hint">
+        {t(
+          'settings.terminalPanel.wheelZoomHint',
+          'Ctrl+wheel or a touchpad pinch zooms the pane under the pointer, and Ctrl+Shift+wheel the whole window. Ctrl+0 resets both. Turn this off if a pinch zooms when you did not mean it to.',
+        )}
+      </p>
+
       <div className="settings-divider" />
       <h3 className="settings-section-title">{t('settings.terminalPanel.scrollbackSection', 'Scrollback')}</h3>
 

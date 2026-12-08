@@ -452,7 +452,9 @@ export function useKeyboardShortcuts(
       },
       fontSizeIncrease: () => zoomFocusedPane(-1),
       fontSizeDecrease: () => zoomFocusedPane(1),
-      fontSizeReset: () => zoomFocusedPane(0),
+      // Ctrl+0 also returns the WINDOW to 100 % (#493): a window shrunk by
+      // Ctrl+Shift+wheel had no other way back, and Ctrl+0 is the key people try.
+      fontSizeReset: () => { zoomFocusedPane(0); window.wmux?.system?.resetZoom?.(); },
       openSettings: () => onOpenSettings?.(true),
       openMarkdownPanel: () => { if (activeWorkspaceId && focusedPaneId) addSurface(activeWorkspaceId, focusedPaneId, 'markdown'); },
       // Focus-or-create: the diff panel is a singleton view of the working tree,

@@ -58,6 +58,7 @@ import { trimTrailingWhitespace } from '../utils/copy-text';
 import { bellAction, normalizeBellStyle } from '../utils/terminal-bell';
 import { playBellSound } from '../notification-sound';
 import { normalizeRightClickMode, rightClickAction } from '../utils/terminal-right-click';
+import { shouldCopyOnSelect } from '../utils/terminal-copy-on-select';
 import { handleShiftEnter, isBareCtrlLetter, isShiftEnter } from './terminal-keys';
 import { applyKeyRemap } from '../key-remaps';
 import { claimsKeyEvent } from '../utils/shortcut-binding';
@@ -1554,13 +1555,44 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       // does: bracketed paste, image/file paste, scp for an ssh pane (#195).
       finishInsertion(window.wmux.remote.resolvePaste(surfaceId ?? ''));
     };
+    // Copy on select (#487) — see utils/terminal-copy-on-select.ts. The release
+    // is listened for on the window, not the container: a drag that ends
+    // outside the pane still made a selection. Read one task later, so xterm's
+    // own mouseup has settled the selection first.
+    let pendingSelectRelease: ((ev: MouseEvent) => void) | null = null;
+    const onSelectPress = (down: MouseEvent) => {
+      if (down.button !== 0 || !useStore.getState().terminalPrefs.copyOnSelect) return;
+      if (pendingSelectRelease) window.removeEventListener('mouseup', pendingSelectRelease, true);
+      const onRelease = (up: MouseEvent) => {
+        window.removeEventListener('mouseup', onRelease, true);
+        pendingSelectRelease = null;
+        setTimeout(() => {
+          if (!shouldCopyOnSelect({
+            enabled: useStore.getState().terminalPrefs.copyOnSelect,
+            button: up.button,
+            hasSelection: terminal.hasSelection(),
+            mouseTracking: !!surfaceId && isMouseTracking(surfaceMouseModes.get(surfaceId)),
+            shiftKey: down.shiftKey || up.shiftKey,
+          })) return;
+          // Trimmed like Ctrl+C: ConPTY pads lines with real spaces (#102).
+          // Through main's clipboard, which needs no focused document.
+          const selection = trimTrailingWhitespace(terminal.getSelection());
+          if (selection) window.wmux?.clipboard?.writeText?.(selection);
+        }, 0);
+      };
+      pendingSelectRelease = onRelease;
+      window.addEventListener('mouseup', onRelease, true);
+    };
     dropHost.addEventListener('dragover', onDragOver);
     dropHost.addEventListener('drop', onDrop);
     dropHost.addEventListener('contextmenu', onContextMenu);
+    dropHost.addEventListener('mousedown', onSelectPress);
     cleanupFnsRef.current.push(() => {
       dropHost.removeEventListener('dragover', onDragOver);
       dropHost.removeEventListener('drop', onDrop);
       dropHost.removeEventListener('contextmenu', onContextMenu);
+      dropHost.removeEventListener('mousedown', onSelectPress);
+      if (pendingSelectRelease) window.removeEventListener('mouseup', pendingSelectRelease, true);
     });
 
     // Korean/CJK IME reliability fix.

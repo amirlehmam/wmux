@@ -762,6 +762,22 @@ export interface TerminalPrefs {
    * utils/terminal-right-click.ts.
    */
   rightClick: RightClickMode;
+  /**
+   * Copy a terminal selection to the clipboard when the mouse is released
+   * (#487), as Windows Terminal's `copyOnSelect` and PuTTY do: drag, double-
+   * click (word) and triple-click (line). The selection stays highlighted. In
+   * an app with mouse tracking on, only a Shift selection is copied, the rule
+   * `rightClick` uses. Off by default. See utils/terminal-copy-on-select.ts.
+   */
+  copyOnSelect: boolean;
+  /**
+   * Ctrl+wheel and a touchpad pinch zoom the pane under the pointer, and
+   * Ctrl+Shift+wheel the whole window (#420). Off leaves the wheel to the
+   * terminal and zooms nothing (#493): a pinch on a laptop touchpad arrives as
+   * Ctrl+wheel and zoomed things nobody meant to. The keyboard shortcuts keep
+   * working either way.
+   */
+  wheelZoom: boolean;
   /** User-defined color schemes, addressable by name in per-pane overrides. */
   userColorSchemes: Record<string, UserColorScheme>;
 }
@@ -778,6 +794,8 @@ export const DEFAULT_TERMINAL_PREFS: TerminalPrefs = {
   touchPanGain: 1,
   bellStyle: 'visual',
   rightClick: 'copyPaste',
+  copyOnSelect: false,
+  wheelZoom: true,
   userColorSchemes: {},
 };
 

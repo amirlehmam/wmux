@@ -465,7 +465,7 @@ export const en = {
   'shortcutAction.paste': 'Paste',
   'shortcutAction.fontSizeIncrease': 'Increase font size',
   'shortcutAction.fontSizeDecrease': 'Decrease font size',
-  'shortcutAction.fontSizeReset': 'Reset font size',
+  'shortcutAction.fontSizeReset': 'Reset zoom (pane and window)',
   'shortcutAction.openSettings': 'Open settings',
   'shortcutAction.commandPalette': 'Command palette',
   'shortcutAction.openMarkdownPanel': 'Open markdown panel',
@@ -668,6 +668,12 @@ export const en = {
   'settings.terminalPanel.rightClick.off': 'Do nothing',
   'settings.terminalPanel.rightClickHint':
     'Right-click in a terminal to copy or paste, as in Windows Terminal. In apps that use the mouse (vim, tmux), the click goes to the app — hold Shift to use the clipboard.',
+  'settings.terminalPanel.copyOnSelect': 'Copy on select',
+  'settings.terminalPanel.copyOnSelectHint':
+    'Releasing the mouse after selecting text copies it, as in Windows Terminal and PuTTY: drag, double-click a word or triple-click a line. In apps that use the mouse (vim, tmux), select with Shift held.',
+  'settings.terminalPanel.wheelZoom': 'Zoom with Ctrl+wheel and pinch',
+  'settings.terminalPanel.wheelZoomHint':
+    'Ctrl+wheel or a touchpad pinch zooms the pane under the pointer, and Ctrl+Shift+wheel the whole window. Ctrl+0 resets both. Turn this off if a pinch zooms when you did not mean it to.',
   'settings.terminalPanel.scrollbackSection': 'Scrollback',
   'settings.terminalPanel.scrollbackLines': 'Scrollback lines',
   'settings.terminalPanel.saveOutput': 'Save terminal output across restarts',
