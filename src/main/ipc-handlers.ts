@@ -2,7 +2,7 @@ import { ipcMain, BrowserWindow, clipboard, shell, dialog, app, nativeTheme, web
 import { nextZoomFactor } from './zoom-factor';
 import { syncTitleBarOverlay } from './titlebar-overlay';
 import { registerDictationIpc } from './chatgpt-dictation-ipc';
-import { focusBrowserDevTools } from './browser-tools';
+import { copyGuestImage, focusBrowserDevTools, hostedGuest } from './browser-tools';
 import { popupBrowserContextMenu } from './browser-context-menu-popup';
 import { isSystemBrowserUrl } from '../shared/browser-context-menu';
 import * as path from 'path';
@@ -1100,10 +1100,8 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
    * window's pane, and never a window's own webContents.
    */
   ipcMain.handle(IPC_CHANNELS.BROWSER_GET_HISTORY, (event, webContentsId: unknown) => {
-    if (typeof webContentsId !== 'number') return null;
-    const guest = webContents.fromId(webContentsId);
-    if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return null;
-    return readGuestHistory(guest);
+    const guest = hostedGuest(event.sender, webContentsId);
+    return guest ? readGuestHistory(guest) : null;
   });
 
   // The browser panel's right-click menu (#439): main only pops it and
@@ -1111,13 +1109,15 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   ipcMain.handle(IPC_CHANNELS.BROWSER_CONTEXT_MENU, (event, items: unknown) =>
     popupBrowserContextMenu(event.sender, items));
 
+  ipcMain.handle(IPC_CHANNELS.BROWSER_COPY_IMAGE, (event, webContentsId: unknown) =>
+    copyGuestImage(event.sender, webContentsId));
+
   // The browser toolbar button is also a focus button. Electron's
   // openDevTools() is a no-op when the detached window already exists, so
   // clicking it again used to leave DevTools behind wmux (#413).
   ipcMain.handle(IPC_CHANNELS.BROWSER_FOCUS_DEVTOOLS, (event, webContentsId: unknown) => {
-    if (typeof webContentsId !== 'number' || !Number.isInteger(webContentsId) || webContentsId <= 0) return false;
-    const guest = webContents.fromId(webContentsId);
-    if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return false;
+    const guest = hostedGuest(event.sender, webContentsId);
+    if (!guest) return false;
     try {
       focusBrowserDevTools(guest);
       return true;
