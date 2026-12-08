@@ -27,6 +27,21 @@ button:focus-visible, [role='tab']:focus-visible {
   padding: var(--ui-workspace-inset);
 }
 
+/* An inactive workspace or a background tab is hidden with visibility: hidden,
+   which stops paint but not CSS animations: an infinite one (an agent tab's
+   pulsing dot, an indeterminate progress stripe) still recalculates style on
+   every frame for nobody. Measured in Chromium: 60 such elements in a hidden
+   layer cost ~60 style recalcs a second, and none once paused. They resume
+   where they were when the layer is shown. !important because the animations
+   are declared on more specific selectors (.surface-tab[data-agent-state]...).
+   The bell (#335) is left running: it is a one-shot fade whose animationend
+   removes its class, and pausing it would replay it on return. */
+[data-hidden-layer] *,
+[data-hidden-layer] *::before,
+[data-hidden-layer] *:not(.terminal-pane__container--bell)::after {
+  animation-play-state: paused !important;
+}
+
 /* Paint only the new perimeter, never a second translucent layer under PTYs. */
 html.wmux-transparent .workspace-stage > [data-workspace-id] {
   padding: 0;
