@@ -209,14 +209,7 @@ export class DragCache {
   private remove(entry: Entry): void {
     entry.abort.abort();
     this.entries.delete(entry.key);
-    if (!entry.dir) return;
-    try {
-      // Retries, because Windows refuses to delete a file something still has open for a moment.
-      fs.rmSync(entry.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    } catch (err) {
-      // A copy that could not be removed now is swept at the next start; it must not fail the caller.
-      console.error('[explorer-drag] could not remove a copy:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
-    }
+    if (entry.dir) removeCopyDir(entry.dir);
   }
 
   /** Make room for `needed` more bytes by removing the ready copies used longest ago. */
@@ -243,6 +236,33 @@ export class DragCache {
     const next = this.waiting.shift();
     if (next) next();
     else this.running--;
+  }
+
+  /** The copy is complete: offer it, to whoever was waiting first, and tell the bar whether the drag began. */
+  private markReady(entry: Entry, size: number, onReady: ((path: string) => boolean) | undefined, job: FetchProgress): void {
+    entry.size = size;
+    entry.state = 'ready';
+    entry.readyAt = this.now();
+    entry.lastUsed = entry.readyAt;
+    let handedOver = false;
+    try {
+      handedOver = onReady?.(entry.file) ?? false;
+    } catch (err) {
+      console.error('[explorer-drag] hand-over failed:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
+    }
+    job.finish(undefined, handedOver ? 'dragged' : 'ready');
+  }
+
+  /** A failed or cancelled fetch leaves nothing a drag could pick up, and the next try starts clean. */
+  private discardFailed(entry: Entry, err: unknown, job: FetchProgress | undefined): void {
+    const code = (err as { code?: ExplorerErrorCode }).code;
+    const cancelled = entry.abort.signal.aborted || (err as Error).message === 'cancelled';
+    job?.finish(cancelled ? 'cancelled' : code ?? 'read_failed');
+    if (!cancelled && !code) console.error('[explorer-drag] fetch failed:', err instanceof Error ? err.message : err);
+    if (this.entries.get(entry.key) === entry) this.remove(entry);
+    // Already taken out of the map (its window closed mid-fetch): remove() could not delete the folder while
+    // the file was still open on Windows, and the caller has closed it since, so the folder goes now.
+    else if (entry.dir) removeCopyDir(entry.dir);
   }
 
   private async fetch(
@@ -274,47 +294,47 @@ export class DragCache {
       entry.dir = dir;
       entry.file = path.join(dir, dragFileName(info.name));
       handle = await fs.promises.open(entry.file, 'wx');
-
-      let offset = 0;
-      while (offset < info.size) {
-        if (entry.abort.signal.aborted) throw new Error('cancelled');
-        const want = Math.min(FETCH_CHUNK_BYTES, info.size - offset);
-        const chunk = await source.read(offset, want);
-        if ('error' in chunk) throw Object.assign(new Error(chunk.error), { code: chunk.code });
-        // The file shrank under the copy: what is on disk is not the file, so it is not offered as one.
-        if (chunk.length !== want) throw Object.assign(new Error('short read'), { code: 'read_failed' });
-        await handle.write(chunk);
-        offset += chunk.length;
-        job.update(offset);
-      }
+      await copyChunks(handle, source, info.size, entry.abort.signal, job);
       await handle.close();
       handle = undefined;
-      entry.size = info.size;
-      entry.state = 'ready';
-      entry.readyAt = this.now();
-      entry.lastUsed = entry.readyAt;
-      // Whoever was waiting for it gets it first, and the bar is told whether the drag began by itself.
-      let handedOver = false;
-      try {
-        handedOver = onReady?.(entry.file) ?? false;
-      } catch (err) {
-        console.error('[explorer-drag] hand-over failed:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
-      }
-      job.finish(undefined, handedOver ? 'dragged' : 'ready');
+      // Removed while the last chunk was written (its window closed): not a copy anyone can use.
+      if (entry.abort.signal.aborted) throw new Error('cancelled');
+      this.markReady(entry, info.size, onReady, job);
       job = undefined;
     } catch (err) {
-      const code = (err as { code?: ExplorerErrorCode }).code;
-      const cancelled = entry.abort.signal.aborted || (err as Error).message === 'cancelled';
-      job?.finish(cancelled ? 'cancelled' : code ?? 'read_failed');
-      if (!cancelled && !code) console.error('[explorer-drag] fetch failed:', err instanceof Error ? err.message : err);
       // The file must be closed before its folder can go (Windows cannot delete an open file).
       await handle?.close().catch(() => undefined);
       handle = undefined;
-      // A failed or cancelled fetch leaves nothing a drag could pick up, and the next try starts clean.
-      if (this.entries.get(entry.key) === entry) this.remove(entry);
+      this.discardFailed(entry, err, job);
     } finally {
       await handle?.close().catch(() => undefined);
       this.release();
     }
+  }
+}
+
+/** Read the source in pieces into `handle`, reporting progress; throws on a cancel, a read error or a short read. */
+async function copyChunks(handle: FileHandle, source: FetchSource, size: number, signal: AbortSignal, job: FetchProgress): Promise<void> {
+  let offset = 0;
+  while (offset < size) {
+    if (signal.aborted) throw new Error('cancelled');
+    const want = Math.min(FETCH_CHUNK_BYTES, size - offset);
+    const chunk = await source.read(offset, want);
+    if ('error' in chunk) throw Object.assign(new Error(chunk.error), { code: chunk.code });
+    // The file shrank under the copy: what is on disk is not the file, so it is not offered as one.
+    if (chunk.length !== want) throw Object.assign(new Error('short read'), { code: 'read_failed' });
+    await handle.write(chunk);
+    offset += chunk.length;
+    job.update(offset);
+  }
+}
+
+/** Delete a copy's folder. A copy that cannot be removed now is swept at the next start; it never fails the caller. */
+function removeCopyDir(dir: string): void {
+  try {
+    // Retries, because Windows refuses to delete a file something still has open for a moment.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch (err) {
+    console.error('[explorer-drag] could not remove a copy:', (err as NodeJS.ErrnoException | undefined)?.code ?? 'error');
   }
 }
