@@ -12,6 +12,7 @@ import QuickLaunchSettings from './QuickLaunchSettings';
 import HelpSettings from './HelpSettings';
 import ChangelogSettings from './ChangelogSettings';
 import RemoteConsoleSettings from './RemoteConsoleSettings';
+import AgentInventorySettings from './AgentInventorySettings';
 import { useT, type TranslationKey } from '../../i18n';
 import '../../styles/settings.css';
 
@@ -20,7 +21,7 @@ import '../../styles/settings.css';
 // preference tabs above them. Remote (#254) closes the preference tabs: it is
 // the one that exposes wmux beyond this machine, so it is not in the way of
 // the everyday ones.
-const TABS = ['General', 'Sidebar', 'Workspace', 'Terminal', 'Prompts', 'Voice', 'Notifications', 'Browser', 'Profiles', 'Shortcuts', 'Remote', 'Changelog', 'Help'] as const;
+const TABS = ['General', 'Sidebar', 'Workspace', 'Terminal', 'Prompts', 'Voice', 'Notifications', 'Browser', 'Profiles', 'Shortcuts', 'Skills & MCP', 'Remote', 'Changelog', 'Help'] as const;
 
 // Map each tab to its i18n key (issue #56). Typed as TranslationKey, not
 // string: the lookup is what reaches t(), so the keys are checked here.
@@ -35,6 +36,7 @@ const TAB_LABEL_KEYS: Record<typeof TABS[number], TranslationKey> = {
   Browser: 'settings.tab.browser',
   Profiles: 'settings.tab.profiles',
   Shortcuts: 'settings.tab.shortcuts',
+  'Skills & MCP': 'settings.tab.inventory',
   Remote: 'settings.tab.remote',
   Changelog: 'settings.tab.changelog',
   Help: 'settings.tab.help',
@@ -48,9 +50,11 @@ interface SettingsWindowProps {
   initialTab?: SettingsTab;
   /** Help → tutorial. The tutorial is App state, so Settings asks for it. */
   onOpenTutorial?: () => void;
+  /** The focused pane's surface when Settings opened: Skills & MCP lists its project level (#492). */
+  inventorySurfaceId?: string | null;
 }
 
-export default function SettingsWindow({ onClose, initialTab, onOpenTutorial }: SettingsWindowProps) {
+export default function SettingsWindow({ onClose, initialTab, onOpenTutorial, inventorySurfaceId }: SettingsWindowProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab ?? 'Terminal');
   const t = useT();
 
@@ -95,6 +99,8 @@ export default function SettingsWindow({ onClose, initialTab, onOpenTutorial }: 
                 is a live subscription to main, and nobody reading the font
                 settings needs remote-console pushes re-rendering this window. */}
             {activeTab === 'Remote' && <RemoteConsoleSettings />}
+            {/* Mounted only while selected: it reads the agents' files on mount (#492). */}
+            {activeTab === 'Skills & MCP' && <AgentInventorySettings surfaceId={inventorySurfaceId} />}
             {/* Mounted only while selected, so opening Settings never fires the
                 GitHub fetch for a user who came here to change their font. */}
             {activeTab === 'Changelog' && <ChangelogSettings />}

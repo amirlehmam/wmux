@@ -3,6 +3,7 @@ import { nextZoomFactor } from './zoom-factor';
 import { syncTitleBarOverlay } from './titlebar-overlay';
 import { registerDictationIpc } from './chatgpt-dictation-ipc';
 import { copyGuestImage, focusBrowserDevTools, hostedGuest } from './browser-tools';
+import { readAgentInventory } from './agent-inventory';
 import { popupBrowserContextMenu } from './browser-context-menu-popup';
 import { isSystemBrowserUrl } from '../shared/browser-context-menu';
 import * as path from 'path';
@@ -1605,6 +1606,17 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     // realRoot is the realpath'd value the jail is defined in terms of.
     return { realRoot: root.realRoot };
   };
+
+  // Skills and MCP servers the agents would load (#492), read-only. The project
+  // folder comes from the same gate as the explorer, never from the window: a
+  // surface it does not own, or one inside ssh, lists the user level only.
+  ipcMain.handle(IPC_CHANNELS.AGENT_INVENTORY_GET, async (event, surfaceId: unknown) => {
+    const root = surfaceId === undefined || surfaceId === null ? null : explorerRootFor(surfaceId, event.sender);
+    return readAgentInventory({
+      home: os.homedir(),
+      projectRoot: root && !('error' in root) ? root.realRoot : null,
+    });
+  });
 
   /** Gate + jail in one step: the absolute path, or the error to hand back. */
   const resolveExplorerPath = async (

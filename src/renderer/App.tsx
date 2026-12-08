@@ -1875,6 +1875,7 @@ export default function App() {
           initialTab={settingsTab}
           onClose={() => setSettingsOpen(false)}
           onOpenTutorial={() => { setSettingsOpen(false); setTutorialOpen(true); }}
+          inventorySurfaceId={dictationSurface?.id ?? null}
         />
       )}
       <Titlebar

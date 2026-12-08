@@ -887,6 +887,8 @@ export const IPC_CHANNELS = {
   WINDOW_ZOOM: 'window:zoom',
   /** Back to 100 % (#493): Ctrl+0 resets the window along with the focused pane. */
   WINDOW_ZOOM_RESET: 'window:zoom-reset',
+  /** Skills and MCP servers the agents would load for a surface's folder (#492). See agent-inventory.ts. */
+  AGENT_INVENTORY_GET: 'agent-inventory:get',
   PANE_LIST: 'pane:list',
   // Notification
   NOTIFICATION_FIRE: 'notification:fire',
@@ -1315,4 +1317,32 @@ export interface KeepAwakeState {
   isActive: boolean;
   preventDisplaySleep: boolean;
   blockerType: 'prevent-app-suspension' | 'prevent-display-sleep';
+}
+
+// ─── Agent skills and MCP servers, read-only (#492) ─────────────────────────
+// See src/main/agent-inventory.ts. Names, descriptions, scopes and a transport
+// word only: never a command, argument, env var, header or URL.
+export interface InventorySkill {
+  name: string;
+  description: string;
+  /** `claude`: Claude Code's own folders. `agents`: the Agent Skills layout Codex reads. */
+  agent: 'claude' | 'agents';
+  scope: 'user' | 'project';
+}
+
+export interface InventoryMcpServer {
+  name: string;
+  agent: 'claude' | 'codex';
+  /** Claude Code's scopes: user (~/.claude.json), local (its project entry), project (.mcp.json). */
+  scope: 'user' | 'local' | 'project';
+  transport: 'stdio' | 'http' | 'sse' | 'unknown';
+  /** False for a server the agent's own settings turn off. */
+  enabled: boolean;
+}
+
+export interface AgentInventory {
+  /** The workspace folder the project entries were read for, or null for user-level only. */
+  projectRoot: string | null;
+  skills: InventorySkill[];
+  mcpServers: InventoryMcpServer[];
 }

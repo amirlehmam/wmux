@@ -3,7 +3,7 @@ import * as os from 'os';
 import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, type UpdateTriggerResult,
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
-  type AgentViewerBridge, type AgentViewerEvent,
+  type AgentViewerBridge, type AgentViewerEvent, type AgentInventory,
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
@@ -486,6 +486,14 @@ contextBridge.exposeInMainWorld('wmux', {
     // re-checks the image's type and bytes whatever it is given.
     readImage: (documentPath: string | null, src: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_IMAGE, documentPath, src),
+  },
+  /**
+   * Skills and MCP servers the agents would load (#492), read-only. Takes a
+   * surface, never a folder: main reads the project level for the folder its
+   * explorer gate gives that surface, and the user level always.
+   */
+  agentInventory: {
+    get: (surfaceId?: string | null) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_INVENTORY_GET, surfaceId ?? null) as Promise<AgentInventory>,
   },
   explorer: {
     // The renderer sends a surfaceId and a RELATIVE path — never an absolute
