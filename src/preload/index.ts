@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('wmux', {
     // listener per terminal, every batch of every pane ran N handlers.
     onData: (id: string, callback: (data: string) => void) => ptyData.subscribe(id, callback),
     onExit: (id: string, callback: (code: number) => void) => ptyExit.subscribe(id, callback),
+    // How much of a surface's output xterm has parsed (flow control, #484).
+    ack: (id: string, chars: number) => ipcRenderer.send(IPC_CHANNELS.PTY_ACK, id, chars),
   },
   system: {
     platform: 'win32' as const,

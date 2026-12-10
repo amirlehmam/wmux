@@ -76,6 +76,7 @@ import { withClaudeResume } from './claude-resume-command';
 import '@xterm/xterm/css/xterm.css';
 import { trackTerminal, markTerminalDisposed } from '../utils/terminal-census';
 import { setTerminalRenderPaused } from '../utils/terminal-render-pause';
+import { writeAndAck, ackDropped, forgetPtyAck } from '../utils/pty-ack';
 
 declare global {
   interface Window {
@@ -1851,7 +1852,12 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
 
       // Wire PTY data → xterm
       const onData = (data: string) => {
-        if (disposed || xtermRef.current !== terminal) return;
+        if (disposed || xtermRef.current !== terminal) {
+          // Never parsed here, but consumed: an unacked byte is a PTY main
+          // may hold paused (#484).
+          ackDropped(id, data.length);
+          return;
+        }
         // Fold every DEC private mouse mode change in this chunk into the
         // surface's state, so the wheel handler can tell tmux from a plain
         // shell after a remount AND a remount can restore the ENCODING too.
@@ -1868,7 +1874,9 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         // times a second on every idle pane. One integer add per chunk; the
         // detection loop compares it against what it last scanned.
         surfaceOutputSeq.set(id, (surfaceOutputSeq.get(id) ?? 0) + 1);
-        terminal.write(data);
+        // Acked once parsed, which is what lets main pause a PTY whose output
+        // this window is too far behind on (#484, utils/pty-ack.ts).
+        writeAndAck(id, data, (d, cb) => terminal.write(d, cb));
         // Hold an anchored viewport against the scroll this write just caused
         // (issue #207). Returns immediately for the surfaces that are not
         // anchored, which is nearly all of them nearly all of the time; the
@@ -1888,6 +1896,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         resetTerminalModes(terminal);
         forgetAlternateScreen(id);
         terminal.writeln('\r\n\x1b[2m[process exited]\x1b[0m');
+        forgetPtyAck(id);
         clearStuckRunningState(id);
         forgetProgressTurn(id);
         // An exited process can't be making progress — drop any leftover

@@ -11,6 +11,7 @@ import { promises as fsp } from 'fs';
 import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type InsertionResult, type ExplorerListError } from '../shared/types';
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
+import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
 import { clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
@@ -214,6 +215,31 @@ async function customNotificationSoundDataUrl(soundPath: string, extension: type
  * so it keeps it and `replayRemoteBindings()` hands it over whenever the
  * console comes up. A Map set per PTY create is the whole cost with it off.
  */
+/**
+ * surfaceId → its flow control and the window whose acks it trusts (#484).
+ * One per forwarder, made with it and disposed at PTY exit. See
+ * `pty-flow-control.ts` for why a PTY can never be left paused.
+ */
+const flowControls = new Map<string, { wc: Electron.WebContents; fc: PtyFlowControl }>();
+
+function startFlowControl(id: string, wc: Electron.WebContents): PtyFlowControl {
+  flowControls.get(id)?.fc.dispose();
+  const fc = createPtyFlowControl({
+    pause: () => ptyManager.pause(id as SurfaceId),
+    resume: () => ptyManager.resume(id as SurfaceId),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
+  });
+  flowControls.set(id, { wc, fc });
+  return fc;
+}
+
+function stopFlowControl(id: string, fc: PtyFlowControl): void {
+  fc.dispose();
+  // Only our own entry: a later forwarder for the same id owns the slot now.
+  if (flowControls.get(id)?.fc === fc) flowControls.delete(id);
+}
+
 const remoteBindings = new Map<string, Electron.WebContents>();
 
 function bindRemoteSurface(id: string, wc: Electron.WebContents): void {
@@ -666,9 +692,11 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       // keystroke echo waiting behind other panes' output under load. The
       // observer reads the same batched bytes — identical lines in identical
       // order — so its ANSI-strip/regex pass drops to the same cadence.
+      const flow = window ? startFlowControl(id, window.webContents) : null;
       const batcher = createPtyDataBatcher((data) => {
         if (window && !window.isDestroyed()) {
           window.webContents.send(IPC_CHANNELS.PTY_DATA, id, data);
+          flow?.sent(data.length);
         }
         // Remote Console (#254): the same batch, right behind the renderer's
         // copy, so a phone mirror sees exactly the bytes the pane does and in
@@ -687,6 +715,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         // renderer paints the exit over bytes still sitting in the window.
         batcher.flush();
         batcher.dispose();
+        if (flow) stopFlowControl(id, flow);
         // After the flush, for the same reason: a phone must see the last
         // bytes before it sees the exit.
         remoteTaps.exit(id, code);
@@ -727,6 +756,15 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     // Typing at the desktop is "seen" for the Remote Console's Done marker (#254).
     remoteTaps.noteDesktopInput(id);
     ptyManager.write(id, data);
+  });
+
+  // xterm parsed this much of a surface's output (#484). Only the window the
+  // output goes to may pay it down; anything else could unpause a PTY its
+  // real consumer is still behind on.
+  ipcMain.on(IPC_CHANNELS.PTY_ACK, (event, id: unknown, chars: unknown) => {
+    if (typeof id !== 'string' || typeof chars !== 'number') return;
+    const entry = flowControls.get(id);
+    if (entry?.wc === event.sender) entry.fc.ack(chars);
   });
 
   ipcMain.on(IPC_CHANNELS.PTY_RESIZE, (_event, id: SurfaceId, cols: number, rows: number) => {
@@ -2317,9 +2355,11 @@ export function setupAgentPtyForwarding(surfaceId: string, window: BrowserWindow
   ownSurface(surfaceId as SurfaceId, window.webContents);
   // Same batching as the PTY_CREATE forwarder — agent panes are the panes most
   // likely to stream hard, so they need it most.
+  const flow = startFlowControl(surfaceId, window.webContents);
   const batcher = createPtyDataBatcher((data) => {
     if (window && !window.isDestroyed()) {
       window.webContents.send(IPC_CHANNELS.PTY_DATA, surfaceId, data);
+      flow.sent(data.length);
     }
     // Remote Console (#254) — MANDATORY here too: agent panes are the ones a
     // phone most wants to watch, and they never pass through PTY_CREATE.
@@ -2330,6 +2370,7 @@ export function setupAgentPtyForwarding(surfaceId: string, window: BrowserWindow
   const unsubExit = ptyManager.onExit(surfaceId as SurfaceId, (code) => {
     batcher.flush();
     batcher.dispose();
+    stopFlowControl(surfaceId, flow);
     remoteTaps.exit(surfaceId, code);
     unbindRemoteSurface(surfaceId);
     if (window && !window.isDestroyed()) {

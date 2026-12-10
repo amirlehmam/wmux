@@ -1122,6 +1122,10 @@ export class PtyManager {
 
     entry.alive = false; // signals any in-flight chunked write to stop
     const pid = entry.pty.pid;
+    // Never close a pseudoconsole whose output pipe flow control left paused
+    // (#484): ClosePseudoConsole can wait for that pipe to drain, and on the
+    // main thread that wait is the whole app.
+    this.resume(id);
 
     // Tree-kill the shell's whole process subtree BEFORE closing the pseudoconsole
     // (issue #65). With `useConptyDll: true`, node-pty's DLL kill path only calls
@@ -1155,6 +1159,23 @@ export class PtyManager {
     }
     if (typeof pid === 'number') this.ledger?.remove(pid);
     this.ptys.delete(id);
+  }
+
+  /**
+   * Stop reading this PTY's output (flow control, #484). The child blocks on
+   * its next write once the pipe fills; nothing is dropped. Only
+   * `pty-flow-control.ts` decides when, and it always resumes.
+   */
+  pause(id: SurfaceId): void {
+    const entry = this.ptys.get(id);
+    if (!entry) return;
+    try { entry.pty.pause(); } catch { /* exited */ }
+  }
+
+  resume(id: SurfaceId): void {
+    const entry = this.ptys.get(id);
+    if (!entry) return;
+    try { entry.pty.resume(); } catch { /* exited */ }
   }
 
   killAll(): void {
