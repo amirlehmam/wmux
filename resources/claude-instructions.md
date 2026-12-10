@@ -61,6 +61,8 @@ Workflow: `browser open <url>` → `browser snapshot` → read tree → `browser
 
 To use the workspace side panel instead of a pane, put `--panel` before the verb on **each** command: `wmux browser --panel open <https-url>`, `wmux browser --panel snapshot`, then `wmux browser --panel click e1`. Only `open` reveals a closed panel. The side panel uses the Web engine; for a docked browser use `--surface` instead.
 
+To open a page as a new browser tab in your own pane, without switching away from your terminal: `wmux new-surface --type browser --pane here --url <http(s)-url> --background`. It prints the new `surfaceId` for `--surface`.
+
 Refs (`e1`, `e2`...) expire after page changes — always re-snapshot.
 
 ## Markdown

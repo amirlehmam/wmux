@@ -13,6 +13,7 @@ exports.subcommandError = subcommandError;
 exports.formatRemoteStatus = formatRemoteStatus;
 exports.parseFlagArgs = parseFlagArgs;
 exports.sshTargetParams = sshTargetParams;
+exports.newSurfaceParams = newSurfaceParams;
 exports.layoutAgentsParams = layoutAgentsParams;
 exports.resolveMarkdownFilePath = resolveMarkdownFilePath;
 exports.sendKeyParams = sendKeyParams;
@@ -893,6 +894,68 @@ function sshTargetParams(args) {
             ...(wslDistro !== undefined ? { wslDistro } : {}),
         },
     };
+}
+/**
+ * The page a new browser tab may open on: http(s) only, the gate every other
+ * link into a wmux tab goes through (`isTabOpenableUrl` in
+ * src/shared/browser-context-menu.ts, which main applies to the same params).
+ */
+function surfaceCreateUrlError(type, url) {
+    if (type !== 'browser')
+        return '--url only applies to --type browser';
+    try {
+        const { protocol } = new URL(url);
+        if (protocol === 'http:' || protocol === 'https:')
+            return null;
+    }
+    catch { /* malformed: same message as a wrong scheme */ }
+    return '--url must be an http(s) URL';
+}
+const NEW_SURFACE_FLAGS = {
+    value: ['--type', '--pane', '--url', '--color-scheme'],
+    bool: ['--background'],
+};
+/**
+ * `wmux new-surface` argv → `surface.create` params (#494). `--pane here` is
+ * sent as `callerPane`, resolved by the renderer from the caller surface that
+ * `sendV2` attaches, because only the renderer knows which pane holds it.
+ * main checks the URL again (`validateSurfaceCreateParams`): other clients
+ * reach the pipe without this parser.
+ */
+function newSurfaceParams(args, callerSurfaceId) {
+    let parsed;
+    try {
+        parsed = parseFlagArgs(args, NEW_SURFACE_FLAGS);
+    }
+    catch (err) {
+        return { error: err.message };
+    }
+    const { values, bools } = parsed;
+    const type = values['--type'] || 'terminal';
+    const params = { type };
+    if (values['--color-scheme'])
+        params.colorScheme = values['--color-scheme'];
+    if (bools.has('--background'))
+        params.background = true;
+    const pane = values['--pane'];
+    if (pane === 'here') {
+        if (!callerSurfaceId)
+            return { error: '--pane here needs to run inside a wmux terminal' };
+        params.callerPane = true;
+    }
+    else if (pane !== undefined) {
+        if (!pane.trim())
+            return { error: '--pane needs a pane id or "here"' };
+        params.paneId = pane;
+    }
+    const url = values['--url'];
+    if (url !== undefined) {
+        const error = surfaceCreateUrlError(type, url);
+        if (error)
+            return { error };
+        params.url = url;
+    }
+    return { params };
 }
 function layoutAgentsParams(args, callerSurfaceId) {
     // Scanned, not paired (#247) — see parseFlagArgs. A pairwise walk reads a
@@ -2410,9 +2473,15 @@ exports.COMMAND_SPECS = {
     whoami: { usage: 'wmux whoami [--surface <id>]   (alias of current-workspace)', value: ['--surface'] },
     // Surface
     'new-surface': {
-        usage: 'wmux new-surface [--type terminal|browser|markdown|prompts|git] [--color-scheme NAME]\n'
-            + '  Opens in the first unlocked pane; fails if every pane in the workspace is locked.',
-        value: ['--type', '--color-scheme'],
+        usage: 'wmux new-surface [--type terminal|browser|markdown|prompts|git] [--pane <paneId>|here]\n'
+            + '                  [--url <http(s) url>] [--background] [--color-scheme NAME]\n'
+            + '  Without --pane, opens in the first unlocked pane; fails if every pane in the workspace is locked.\n'
+            + '  --pane here    the pane this command runs in (needs a wmux terminal)\n'
+            + '  --pane <id>    that pane; a pane you name takes the tab even when locked\n'
+            + '  --url          the page a browser tab opens on (--type browser only)\n'
+            + '  --background   add the tab without switching the pane to it',
+        value: NEW_SURFACE_FLAGS.value,
+        bool: NEW_SURFACE_FLAGS.bool,
     },
     'close-surface': { usage: 'wmux close-surface [surfaceId]' },
     'rename-surface': {
@@ -2755,9 +2824,10 @@ const COMMANDS = {
     whoami: cmdCurrentWorkspace,
     // Surface
     'new-surface': async (args) => {
-        const type = getFlag(args, '--type') || 'terminal';
-        const colorScheme = getFlag(args, '--color-scheme');
-        print(await sendV2('surface.create', { type, ...(colorScheme ? { colorScheme } : {}) }));
+        const parsed = newSurfaceParams(args.slice(1), process.env.WMUX_SURFACE_ID);
+        if ('error' in parsed)
+            return fail('new-surface', exports.COMMAND_SPECS['new-surface'], parsed.error);
+        print(await sendV2('surface.create', parsed.params));
     },
     'close-surface': async (args) => print(await sendV2('surface.close', { id: args[1] })),
     // `rename-surface <id> <title>`, or `rename-surface <title>` from inside a
@@ -2927,7 +2997,7 @@ Remote:     ssh [ssh options] <user@host> [--title T]   (remote terminal in a ne
             remote status [--json]         (the phone Remote Console: on/off, where, devices)
 Global:     --remote host[:port] --token <T>   (drive a REMOTE wmux through an SSH tunnel;
             env equivalents: WMUX_REMOTE, WMUX_REMOTE_TOKEN)
-Surface:    new-surface [--type T] [--color-scheme NAME], close-surface, focus-surface, list-surfaces
+Surface:    new-surface [--type T] [--pane <id>|here] [--url U] [--background], close-surface, focus-surface, list-surfaces
             rename-surface [surfaceId] <title>   (renames the current surface when run inside a pane)
             set-color-scheme [surfaceId] <scheme>, clear-color-scheme [surfaceId], list-themes
 Pane:       split [--down] [--type T] [--color-scheme NAME], close-pane, focus-pane, zoom-pane, list-panes, tree

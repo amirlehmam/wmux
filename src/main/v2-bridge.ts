@@ -7,6 +7,7 @@
 import { BrowserWindow } from 'electron';
 import { isValidBaseRef, isValidBranchName } from './git-worktree';
 import { getExplorerRoot } from './explorer-roots';
+import { isTabOpenableUrl } from '../shared/browser-context-menu';
 
 type Respond = (result: any) => void;
 type RespondError = (code: number, message: string) => void;
@@ -149,6 +150,28 @@ export function prepareWorkspaceCreateParams(
   return { ...params, cwd: root.realRoot };
 }
 
+/**
+ * -32602 message for `surface.create` params (#494), or null. The CLI checks
+ * the same things for a better message; this is the check every pipe client
+ * meets. A `url` is http(s) only, like every other link into a wmux tab, and
+ * only for a browser tab; `paneId` and `callerPane` are two ways to name one
+ * pane, so they cannot both be given.
+ */
+export function validateSurfaceCreateParams(params: unknown): string | null {
+  if (params === undefined || params === null) return null;
+  if (typeof params !== 'object' || Array.isArray(params)) return 'surface.create params must be an object';
+  const p = params as Record<string, unknown>;
+  for (const key of ['type', 'paneId', 'workspaceId', 'colorScheme', 'url']) {
+    if (p[key] !== undefined && typeof p[key] !== 'string') return `${key} must be a string`;
+  }
+  if (p.paneId !== undefined && p.callerPane === true) return 'Give paneId or callerPane, not both';
+  if (p.url !== undefined) {
+    if ((p.type ?? 'terminal') !== 'browser') return 'url only applies to a browser surface';
+    if (!isTabOpenableUrl(p.url as string)) return 'url must be an http(s) URL';
+  }
+  return null;
+}
+
 // Same value as MAX_AGENT_CELLS in renderer/store/split-utils.ts; main's tsconfig does not include the renderer.
 const MAX_LAYOUT_AGENT_CELLS = 16;
 
@@ -273,6 +296,7 @@ const SPECS: Record<string, BridgeSpec> = {
     callerScoped: true,
   },
   'surface.create': {
+    validate: validateSurfaceCreateParams,
     js: (p) => `window.__wmux_createSurface?.(${S(p || {})})`,
     requireResult: 'No active workspace or panes',
     errorFromResult: true,

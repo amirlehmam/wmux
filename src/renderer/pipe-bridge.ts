@@ -470,24 +470,59 @@ export function initPipeBridge(): void {
 
   // ─── Surface ────────────────────────────────────────────────────────────────
 
-  w.__wmux_createSurface = (params?: { type?: string; paneId?: string; workspaceId?: string; colorScheme?: string }) => {
+  /**
+   * `wmux new-surface` (#494). Three ways to pick the pane:
+   * - `callerPane`: the pane holding the calling shell's surface (`--pane here`);
+   * - `paneId`: that pane, wherever it is in this window (ids are uuids, so the
+   *   caller's workspace id that `callerScoped` injected must not narrow it);
+   * - neither: the first unlocked pane of the workspace, as before.
+   * A pane named either way takes the tab even when it is locked against
+   * agents (AC26): the lock only keeps wmux from CHOOSING it. main has already
+   * checked `url`.
+   */
+  type CreateSurfaceParams = {
+    type?: string; paneId?: string; workspaceId?: string; colorScheme?: string;
+    url?: string; background?: boolean; callerPane?: boolean; caller?: string;
+  };
+
+  /** The pane `--pane <id>` or `--pane here` names, or why it cannot take a tab. */
+  const namedPaneTarget = (params: CreateSurfaceParams):
+    { wsId: WorkspaceId; paneId: PaneId } | { error: string } => {
+    let paneId = params.paneId as PaneId;
+    if (params.callerPane) {
+      const at = params.caller ? w.__wmux_locateSurface(params.caller) : null;
+      if (!at) return { error: 'The calling terminal is not in this window: --pane here cannot tell which pane' };
+      paneId = at.paneId as PaneId;
+    }
+    const owner = useStore.getState().workspaces.find(x => findLeaf(x.splitTree, paneId));
+    if (!owner) return { error: `Pane ${paneId} not found` };
+    return { wsId: owner.id, paneId };
+  };
+
+  /** The first unlocked pane of the caller's (or active) workspace, as before #494. */
+  const defaultPaneTarget = (params?: CreateSurfaceParams):
+    { wsId: WorkspaceId; paneId: PaneId } | { error: string } | null => {
     const store = useStore.getState();
     const wsId = (params?.workspaceId || store.activeWorkspaceId) as WorkspaceId;
-    if (!wsId) return null;
+    const ws = wsId ? store.workspaces.find(x => x.id === wsId) : undefined;
+    if (!ws || getAllPaneIds(ws.splitTree).length === 0) return null;
+    const paneId = unlockedPaneIds(ws.splitTree)[0];
+    if (!paneId) return { error: `No unlocked panes in workspace ${wsId}` };
+    return { wsId, paneId };
+  };
 
-    let paneId = params?.paneId as PaneId | undefined;
-    if (!paneId) {
-      const ws = store.workspaces.find(w => w.id === wsId);
-      if (!ws) return null;
-      if (getAllPaneIds(ws.splitTree).length === 0) return null;
-      paneId = unlockedPaneIds(ws.splitTree)[0];
-      if (!paneId) return { error: `No unlocked panes in workspace ${wsId}` };
-    }
+  w.__wmux_createSurface = (params?: CreateSurfaceParams) => {
+    const target = params?.callerPane || params?.paneId ? namedPaneTarget(params) : defaultPaneTarget(params);
+    if (!target || 'error' in target) return target;
 
     const type = (params?.type || 'terminal') as SurfaceType;
-    const surfaceId = store.addSurface(wsId, paneId, type, { colorScheme: params?.colorScheme });
+    const surfaceId = useStore.getState().addSurface(target.wsId, target.paneId, type, {
+      colorScheme: params?.colorScheme,
+      ...(type === 'browser' && params?.url ? { url: params.url } : {}),
+      ...(params?.background ? { background: true } : {}),
+    });
     if (!surfaceId) return null;
-    return { surfaceId, paneId };
+    return { surfaceId, paneId: target.paneId };
   };
 
   /**
