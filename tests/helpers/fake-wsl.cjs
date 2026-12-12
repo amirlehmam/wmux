@@ -12,7 +12,8 @@
  * Two kinds of start, told apart by the command: the persistent worker's
  * bootstrap (its decoded text begins `exec sh -c`) and everything else (a spawn).
  * Every start appends one JSON line to $FAKE_WSL_LOG: kind, pid, the whole argv
- * and, for a worker, each request's nonce as it passes.
+ * and, for a worker, each request's nonce as it passes (`nonce` on its Q line,
+ * `go` on its G line).
  *
  * $FAKE_WSL_CONTROL is a JSON file the test edits while a worker runs:
  *   startDelayMs  sleep before starting (a stand-in for the wsl.exe + ssh start)
@@ -97,6 +98,10 @@ function runWorker() {
       fromMain = fromMain.slice(eol + 1);
       if (line.startsWith('Q ')) log({ kind: 'nonce', value: line.slice(2) });
       if (line.startsWith('G ')) {
+        // Main marks a request started before it writes `G`, so a test that
+        // must act while a request is in flight waits for this entry, not
+        // for `nonce`: between the two, the request has not started.
+        log({ kind: 'go', value: line.slice(2) });
         mode = takeMode();
         if (mode === 'hang') continue;
       }

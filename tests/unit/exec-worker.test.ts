@@ -54,7 +54,7 @@ import { onPlatform } from '../helpers/platform';
 import { hasPosixTools } from '../helpers/posix-tools';
 import { makeTmpDir } from '../helpers/git-repo';
 
-interface LogEntry { kind: 'worker' | 'spawn' | 'nonce'; pid: number; argv: string[]; value?: string }
+interface LogEntry { kind: 'worker' | 'spawn' | 'nonce' | 'go'; pid: number; argv: string[]; value?: string }
 
 // The real timer, taken before a test installs fake ones: waiting for a process must not depend on the fake clock.
 const realSetTimeout = globalThis.setTimeout;
@@ -667,16 +667,20 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
     });
 
     describe('a target cleared while a request is in flight', () => {
-      const nonces = (): number => entries().filter((e) => e.kind === 'nonce').length;
+      // Started requests: the fake logs `go` once main has written the G line,
+      // after marking the request started. Waiting for `nonce` (its Q line)
+      // raced on a slow runner: a target cleared between Q and G leaves a
+      // request that never started, which rightly falls back to a spawn.
+      const goes = (): number => entries().filter((e) => e.kind === 'go').length;
       /** A request that is running on the worker when its workspace's target goes away. */
       const clearedMidRequest = async (idempotent: boolean, how: 'clear' | 'replace' = 'clear') => {
         const t1 = target(tmp, 'dev@h1');
         setSshTarget('ws-1', t1);
         expect((await call('true', [], { idempotent: true }, t1)).via).toBe('worker');
         const pid = starts().workers[0].pid;
-        const before = nonces();
+        const before = goes();
         const slow = call('sleep 0.4; printf done', [], { idempotent, timeout: 20_000 }, t1);
-        await settled(() => nonces() > before);
+        await settled(() => goes() > before);
         if (how === 'clear') clearSshTarget('ws-1');
         else setSshTarget('ws-1', target(tmp, 'dev@other'));
         return { slow, pid, t1 };
