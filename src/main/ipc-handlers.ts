@@ -136,6 +136,7 @@ import { SURFACE_ID_RE, type AgentSession } from './agent-browser-session';
 import { createAgentBrowserViewer } from './agent-browser-viewer';
 import { resolveSurfaceEnv } from './surface-env';
 import { readGuestHistory } from './browser-history-restore';
+import { recordTopology } from './topology-mirror';
 
 // Claimed at module load, before anything can spawn a PTY, so the candidate
 // list is strictly what a PREVIOUS instance left behind (issue #139). The
@@ -765,6 +766,13 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     if (typeof id !== 'string' || typeof chars !== 'number') return;
     const entry = flowControls.get(id);
     if (entry?.wc === event.sender) entry.fc.ack(chars);
+  });
+
+  // A window's layout, so main answers the pipe's list calls without waiting
+  // on that window's thread (#484). Only a desktop window's own page counts.
+  ipcMain.on(IPC_CHANNELS.TOPOLOGY_PUBLISH, (event, json: unknown) => {
+    if (!isAgentDesktopSender(event, windowManager)) return;
+    recordTopology(event.sender, json);
   });
 
   ipcMain.on(IPC_CHANNELS.PTY_RESIZE, (_event, id: SurfaceId, cols: number, rows: number) => {

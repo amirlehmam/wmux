@@ -611,6 +611,11 @@ contextBridge.exposeInMainWorld('wmux', {
     // workspace uses it). One-way.
     workspaceClosed: (workspaceId: string): void => ipcRenderer.send(IPC_CHANNELS.SSH_WORKSPACE_CLOSED, workspaceId),
   },
+  // The window's layout, sent on every change so main answers list calls
+  // without waiting on this thread (#484). One-way, and main validates it.
+  topology: {
+    publish: (json: string): void => ipcRenderer.send(IPC_CHANNELS.TOPOLOGY_PUBLISH, json),
+  },
   workspace: {
     // The window shows `workspaceId` now (`folder`: its folder, when that is on a WSL share). Main starts
     // the persistent worker of its ssh target, or of the folder's WSL distro, if the window is on screen,

@@ -855,6 +855,8 @@ export const IPC_CHANNELS = {
   PTY_EXIT: 'pty:exit',
   // Renderer → main: characters of PTY_DATA xterm has parsed (flow control, #484).
   PTY_ACK: 'pty:ack',
+  // Renderer → main: the window's workspace / pane / surface layout (#484, shared/topology.ts).
+  TOPOLOGY_PUBLISH: 'topology:publish',
   TERMINAL_HISTORY_STATE: 'terminal-history:state',
   TERMINAL_HISTORY_GET_STATE: 'terminal-history:get-state',
   TERMINAL_HISTORY_SET_ENABLED: 'terminal-history:set-enabled',

@@ -8,6 +8,8 @@ import { BrowserWindow } from 'electron';
 import { isValidBaseRef, isValidBranchName } from './git-worktree';
 import { getExplorerRoot } from './explorer-roots';
 import { isTabOpenableUrl } from '../shared/browser-context-menu';
+import { currentWorkspace, listPanes, listSurfaces, listWorkspaces, locateSurface, type TopologySnapshot } from '../shared/topology';
+import { topologyFor } from './topology-mirror';
 
 type Respond = (result: any) => void;
 type RespondError = (code: number, message: string) => void;
@@ -38,6 +40,13 @@ interface BridgeSpec {
   // Fill in what only main knows, after validation and before the renderer
   // sees the params. Returns the params to send, or `{ error }` for -32602.
   prepare?: (params: any) => any;
+  /**
+   * The same answer as `js`, computed from main's copy of the window's layout
+   * (#484), so a read-only call does not wait on a renderer busy parsing
+   * output. Used only when the window has published one; `js` otherwise.
+   * It must call the `shared/topology.ts` function the renderer bridge calls.
+   */
+  mirror?: (snap: TopologySnapshot, params: any) => any;
 }
 
 /** Which window (by `BrowserWindow.id`) and workspace a call should be answered by. */
@@ -210,8 +219,14 @@ export function targetForCaller(caller: unknown): Promise<CallerTarget<BrowserWi
     live: BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()),
     focused: () => BrowserWindow.getFocusedWindow(),
     keyOf: (w) => w.id,
-    locate: (w, surfaceId) =>
-      w.webContents.executeJavaScript(`window.__wmux_locateSurface?.(${S(surfaceId)})`),
+    // From main's copy of the layout when the window has published one (#484):
+    // this lookup starts every caller-scoped call, so on the renderer it put
+    // each of them twice in the queue of a window busy parsing output.
+    locate: (w, surfaceId) => {
+      const snap = topologyFor(w.webContents.id);
+      if (snap) return Promise.resolve(locateSurface(snap, surfaceId));
+      return w.webContents.executeJavaScript(`window.__wmux_locateSurface?.(${S(surfaceId)})`);
+    },
     cache: callerWindows,
   });
 }
@@ -246,6 +261,7 @@ const SPECS: Record<string, BridgeSpec> = {
   },
   'workspace.list': {
     js: () => `window.__wmux_listWorkspaces?.()`,
+    mirror: (snap) => listWorkspaces(snap),
     shape: (r) => ({ workspaces: r || [] }),
     emptyOnNoWindow: { workspaces: [] },
   },
@@ -257,6 +273,7 @@ const SPECS: Record<string, BridgeSpec> = {
   // "I don't know" from "it's this one".
   'workspace.current': {
     js: (p) => `window.__wmux_currentWorkspace?.(${S(p?.workspaceId)}, ${S(p?.caller)})`,
+    mirror: (snap, p) => currentWorkspace(snap, p?.workspaceId, p?.caller),
     requireResult: 'surface not found',
     callerScoped: true,
   },
@@ -271,6 +288,7 @@ const SPECS: Record<string, BridgeSpec> = {
   },
   'pane.list': {
     js: (p) => `window.__wmux_listPanes?.(${S(p?.workspaceId)})`,
+    mirror: (snap, p) => listPanes(snap, p?.workspaceId),
     shape: (r) => ({ panes: r || [] }),
     emptyOnNoWindow: { panes: [] },
     callerScoped: true,
@@ -313,6 +331,7 @@ const SPECS: Record<string, BridgeSpec> = {
   },
   'surface.list': {
     js: (p) => `window.__wmux_listSurfaces?.(${S(p?.workspaceId)}, ${S(p?.paneId)})`,
+    mirror: (snap, p) => listSurfaces(snap, p?.workspaceId, p?.paneId),
     shape: (r) => ({ surfaces: r || [] }),
     emptyOnNoWindow: { surfaces: [] },
     callerScoped: true,
@@ -359,6 +378,16 @@ function bridgeTarget(spec: BridgeSpec, params: any): Promise<CallerTarget<Brows
   return targetForCaller(params?.caller);
 }
 
+/**
+ * Answer from main's copy of the window's layout when the method has a mirror
+ * form and the window has published one (#484), else from the renderer.
+ */
+function callTarget(spec: BridgeSpec, win: BrowserWindow, params: any): Promise<any> {
+  const snap = spec.mirror ? topologyFor(win.webContents.id) : null;
+  if (snap && spec.mirror) return Promise.resolve(spec.mirror(snap, params));
+  return win.webContents.executeJavaScript(spec.js(params));
+}
+
 function runBridge(spec: BridgeSpec, params: any, respond: Respond, respondError: RespondError): void {
   (async () => {
     try {
@@ -379,7 +408,7 @@ function runBridge(spec: BridgeSpec, params: any, respond: Respond, respondError
       const scoped = spec.callerScoped && target.workspaceId && !params?.workspaceId
         ? { ...params, workspaceId: target.workspaceId }
         : params;
-      const result = await target.win.webContents.executeJavaScript(spec.js(scoped));
+      const result = await callTarget(spec, target.win, scoped);
       if (spec.errorFromResult && typeof result?.error === 'string') { respondError(-32000, result.error); return; }
       if (spec.requireResult && !result) { respondError(-32000, spec.requireResult); return; }
       respond(spec.shape ? spec.shape(result) : (result ?? { ok: true }));

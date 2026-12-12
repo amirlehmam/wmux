@@ -20,6 +20,8 @@ import { buildManifestTree, describeWorkspaceTree, type ManifestWorkspaceSpec } 
 import { translate, type TranslationKey } from './i18n/core';
 import { isPosixPath } from '../shared/paths';
 import { normalizeIndicator } from '../shared/workspace-indicator';
+import { currentWorkspace, listPanes, listSurfaces, listWorkspaces, locateSurface } from '../shared/topology';
+import { startTopologyPublisher } from './topology-publisher';
 
 /** Non-hook context (bridges the main process to the store) — reads the current language directly. */
 const bridgeT = (key: TranslationKey, fallback?: string): string =>
@@ -108,6 +110,10 @@ async function createWorktreeFor(
 export function initPipeBridge(): void {
   const w = window as any;
 
+  // Main answers the read-only list calls and the caller lookup from a copy of
+  // this window's layout, so they do not queue behind this thread (#484).
+  startTopologyPublisher();
+
   // ─── Workspace ──────────────────────────────────────────────────────────────
 
   w.__wmux_createWorkspace = async (params?: {
@@ -162,16 +168,7 @@ export function initPipeBridge(): void {
     useStore.getState().renameWorkspace(id as WorkspaceId, title);
   };
 
-  w.__wmux_listWorkspaces = () => {
-    const store = useStore.getState();
-    return store.workspaces.map(ws => ({
-      id: ws.id,
-      title: ws.title,
-      isActive: ws.id === store.activeWorkspaceId,
-      cwd: ws.cwd,
-      shell: ws.shell,
-    }));
-  };
+  w.__wmux_listWorkspaces = () => listWorkspaces(useStore.getState());
 
   // Which workspace owns a given surface? Used by main to route browser commands
   // to a browser pane in the *caller agent's* workspace (issue #62). Returns the
@@ -193,12 +190,8 @@ export function initPipeBridge(): void {
   // background pane has to be able to tell "I don't know" from "it's this one",
   // and the active workspace would answer the second when it only knows the
   // first.
-  w.__wmux_currentWorkspace = (workspaceId: string, surfaceId: string) => {
-    if (!workspaceId) return null;
-    const ws = useStore.getState().workspaces.find(x => x.id === workspaceId);
-    if (!ws) return null;
-    return { id: ws.id, title: ws.title, cwd: ws.cwd, shell: ws.shell, surfaceId: surfaceId || null };
-  };
+  w.__wmux_currentWorkspace = (workspaceId: string, surfaceId: string) =>
+    currentWorkspace(useStore.getState(), workspaceId, surfaceId);
 
   // Panel guests are not split-tree surfaces. Reveal only on an explicit open;
   // revealing a background workspace's panel must not select that workspace.
@@ -447,26 +440,7 @@ export function initPipeBridge(): void {
     return null;
   };
 
-  w.__wmux_listPanes = (workspaceId?: string) => {
-    const store = useStore.getState();
-    const wsId = (workspaceId || store.activeWorkspaceId) as WorkspaceId;
-    const ws = store.workspaces.find(w => w.id === wsId);
-    if (!ws) return [];
-
-    const paneIds = getAllPaneIds(ws.splitTree);
-    return paneIds.map(pid => {
-      const leaf = findLeaf(ws.splitTree, pid);
-      return {
-        paneId: pid,
-        surfaces: leaf?.surfaces?.map(s => ({ id: s.id, type: s.type })) || [],
-        tabCount: leaf?.surfaces?.length || 0,
-        activeSurfaceIndex: leaf?.activeSurfaceIndex ?? 0,
-        // `locked` is kept for scripts written before #481; it is `agentsLocked`.
-        ...(leaf?.locked === true ? { locked: true, agentsLocked: true } : {}),
-        ...(leaf?.sizeLocked === true ? { sizeLocked: true } : {}),
-      };
-    });
-  };
+  w.__wmux_listPanes = (workspaceId?: string) => listPanes(useStore.getState(), workspaceId);
 
   // ─── Surface ────────────────────────────────────────────────────────────────
 
@@ -604,29 +578,8 @@ export function initPipeBridge(): void {
     }
   };
 
-  w.__wmux_listSurfaces = (workspaceId?: string, paneId?: string) => {
-    const store = useStore.getState();
-    const wsId = (workspaceId || store.activeWorkspaceId) as WorkspaceId;
-    const ws = store.workspaces.find(w => w.id === wsId);
-    if (!ws) return [];
-
-    const paneIds = getAllPaneIds(ws.splitTree).filter(pid => !paneId || pid === paneId);
-    const surfaces: Array<{ id: string; type: string; paneId: string; isActive: boolean }> = [];
-    for (const pid of paneIds) {
-      const leaf = findLeaf(ws.splitTree, pid);
-      if (leaf?.surfaces) {
-        leaf.surfaces.forEach((s, idx) => {
-          surfaces.push({
-            id: s.id,
-            type: s.type,
-            paneId: pid,
-            isActive: idx === leaf.activeSurfaceIndex,
-          });
-        });
-      }
-    }
-    return surfaces;
-  };
+  w.__wmux_listSurfaces = (workspaceId?: string, paneId?: string) =>
+    listSurfaces(useStore.getState(), workspaceId, paneId);
 
   /**
    * WHERE in THIS window does `surfaceId` live — `{ workspaceId, paneId }` — or
@@ -643,18 +596,7 @@ export function initPipeBridge(): void {
    * The window was right and the workspace was wrong, so `tree` reliably
    * described panes the caller had never seen.
    */
-  w.__wmux_locateSurface = (surfaceId: string) => {
-    if (!surfaceId) return null;
-    for (const ws of useStore.getState().workspaces) {
-      for (const pid of getAllPaneIds(ws.splitTree)) {
-        const leaf = findLeaf(ws.splitTree, pid);
-        if (leaf?.surfaces.some(s => s.id === surfaceId)) {
-          return { workspaceId: ws.id, paneId: pid };
-        }
-      }
-    }
-    return null;
-  };
+  w.__wmux_locateSurface = (surfaceId: string) => locateSurface(useStore.getState(), surfaceId);
 
   // `wmux set-indicator` / `clear-indicator`: the pill beside a workspace's
   // name. Named by id, or else by the caller's surface. Null when this window
