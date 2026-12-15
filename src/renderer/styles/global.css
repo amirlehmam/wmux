@@ -153,6 +153,7 @@ html.wmux-transparent #root {
   font-size: 12px;
   color: var(--ui-text-secondary);
   margin-bottom: 14px;
+  white-space: pre-line; /* a translation may break lines with \n */
 }
 
 .confirm-dialog__actions {

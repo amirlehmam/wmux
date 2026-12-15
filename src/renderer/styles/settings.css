@@ -522,7 +522,8 @@
 .settings-button:hover { background: var(--ui-bg-5); border-color: rgba(var(--ui-overlay-rgb),0.24); }
 .settings-button--danger { color: #ff8a8a; }
 .settings-button--danger:hover { background: rgba(255,80,80,0.14); border-color: rgba(255,120,120,0.4); }
-.settings-hint { color: var(--ui-text-muted); font-size: 12px; line-height: 1.5; }
+/* pre-line: a translation may break a long hint into lines with \n (English has none). */
+.settings-hint { color: var(--ui-text-muted); font-size: 12px; line-height: 1.5; white-space: pre-line; }
 .settings-hint code { background: rgba(var(--ui-overlay-rgb),0.08); padding: 0 4px; border-radius: 3px; }
 .settings-hint--lead { margin-bottom: 14px; }
 .ql-profile {
