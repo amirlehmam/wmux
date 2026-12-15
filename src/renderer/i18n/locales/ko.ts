@@ -1224,7 +1224,7 @@ export const ko: Translation = {
   'settings.remote.rename': '이름 변경',
   'settings.remote.revoke': '해지',
   'settings.remote.revokeAll': '모두 해지',
-  'settings.remote.revokeAllConfirm': '페어링된 기기 {count}대를 모두 해지할까요? 모든 기기가 즉시 로그아웃됩니다.',
+  'settings.remote.revokeAllConfirm': '페어링된 기기를 모두 해지할까요({count})? 모든 기기가 즉시 로그아웃됩니다.',
   'settings.remote.revokeAllYes': '예, 모두 해지',
   'settings.remote.revokeOneConfirm': '{name}을(를) 해지할까요? 즉시 로그아웃되며 다시 페어링해야 합니다.',
   'settings.remote.configError.badPort': '포트는 1024에서 65535 사이의 정수여야 합니다.',
