@@ -54,6 +54,7 @@ import {
 } from './panel-layout';
 import { setKeyRemaps } from './key-remaps';
 import { useUiTheme } from './hooks/useUiTheme';
+import { useTitleBarOverlayColors } from './hooks/useTitleBarOverlayColors';
 import { useUiMode } from './hooks/useUiMode';
 import { useWindowTransparency } from './hooks/useWindowTransparency';
 import { useWorkspaceWarm } from './hooks/useWorkspaceWarm';
@@ -602,6 +603,7 @@ export default function App() {
   })));
 
   useUiTheme();
+  useTitleBarOverlayColors();
   useUiMode();
   useWindowTransparency();
   usePaneFill();

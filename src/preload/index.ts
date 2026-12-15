@@ -704,6 +704,10 @@ contextBridge.exposeInMainWorld('wmux', {
     // is what the restart banner's relaunch is for.
     closeSelf: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE_SELF),
     isFrameless: (): Promise<boolean> => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_IS_FRAMELESS),
+    // The native caption buttons (titleBarOverlay) are painted by the OS, so
+    // they cannot read the theme's CSS: the renderer sends the colours.
+    setTitleBarColors: (colors: { color: string; symbolColor: string }) =>
+      ipcRenderer.send(IPC_CHANNELS.WINDOW_SET_TITLEBAR_COLORS, colors),
     relaunch: () => ipcRenderer.send(IPC_CHANNELS.WINDOW_RELAUNCH),
   },
   // Git worktree workspaces (#366). `remove` names a path and a mode and

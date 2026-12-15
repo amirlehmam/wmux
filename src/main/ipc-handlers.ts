@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow, clipboard, shell, dialog, app, nativeTheme, webContents } from 'electron';
 import { nextZoomFactor } from './zoom-factor';
-import { syncTitleBarOverlay } from './titlebar-overlay';
+import { applyTitleBarColors, parseTitleBarColors, syncTitleBarOverlay } from './titlebar-overlay';
 import { registerDictationIpc } from './chatgpt-dictation-ipc';
 import { copyGuestImage, focusBrowserDevTools, hostedGuest } from './browser-tools';
 import { readAgentInventory } from './agent-inventory';
@@ -1009,6 +1009,13 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   ipcMain.handle(IPC_CHANNELS.WINDOW_IS_FRAMELESS, (e) =>
     windowManager.isFramelessFor(e.sender),
   );
+  // The native caption buttons follow the UI theme. Trust boundary: only a
+  // pair of #rrggbb strings reaches setTitleBarOverlay, which throws on bad input.
+  ipcMain.on(IPC_CHANNELS.WINDOW_SET_TITLEBAR_COLORS, (e, raw: unknown) => {
+    const colors = parseTitleBarColors(raw);
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (colors && win) applyTitleBarColors(win, colors);
+  });
   ipcMain.on(IPC_CHANNELS.WINDOW_RELAUNCH, () => {
     app.relaunch();
     app.quit();
