@@ -424,6 +424,13 @@ export default function MarkdownPane({
   // cheap. The pane's renderer adds math, mermaid and local-image placeholders
   // (#380), filled by the effects below once the sanitized HTML is in the DOM.
   const html = useMemo(() => renderMarkdownDocument(content ?? ''), [content]);
+  // The SAME object while `html` is unchanged (#495). React 19 compares this
+  // prop by identity, not by `__html`, and rewrites innerHTML on any change, so
+  // an inline literal would reset the DOM on every render of this pane (a
+  // resize, the Copied flag, a focus re-stat). That wiped what the effects below
+  // filled in (image srcs, math, copy buttons) without re-running them, since
+  // their `html` dependency had not changed.
+  const innerHtml = useMemo(() => ({ __html: html }), [html]);
   const uiTheme = useResolvedUiTheme();
 
   const displayPath = useMemo(
@@ -763,7 +770,7 @@ export default function MarkdownPane({
             className="markdown-pane__content"
             ref={contentRef}
             onClick={handleContentClick}
-            dangerouslySetInnerHTML={{ __html: html }}
+            dangerouslySetInnerHTML={innerHtml}
           />
         )}
       </div>
