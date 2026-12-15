@@ -9,7 +9,7 @@ import {
   scaledRingAccent,
 } from '../../src/shared/focused-pane-border';
 import { DEFAULT_APPEARANCE_PREFS } from '../../src/renderer/store/settings-slice';
-import { loadUserConfig } from '../../src/main/user-config';
+import { clearUserConfigCache, loadUserConfig } from '../../src/main/user-config';
 
 const STYLES = path.join(__dirname, '../../src/renderer/styles');
 
@@ -74,8 +74,14 @@ describe('[appearance] focused-pane-border', () => {
     if (tmp) fs.rmSync(tmp, { force: true });
     tmp = undefined;
   });
+  let seq = 0;
   function write(body: string): string {
-    const p = path.join(os.tmpdir(), `wmux-focus-border-${process.pid}-${Date.now()}.toml`);
+    // loadUserConfig memoizes by path + mtime. Two writes in the same
+    // millisecond used to reuse one Date.now() path with an equal mtime, so
+    // the second load returned the first file's parse. A counter keeps the
+    // paths apart, and dropping the memo makes every load read the disk.
+    clearUserConfigCache();
+    const p = path.join(os.tmpdir(), `wmux-focus-border-${process.pid}-${Date.now()}-${seq++}.toml`);
     fs.writeFileSync(p, body, 'utf8');
     return p;
   }
