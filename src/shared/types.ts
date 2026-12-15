@@ -961,6 +961,8 @@ export const IPC_CHANNELS = {
   WINDOW_SUPPORTS_BACKDROP: 'window:supportsBackdrop',
   WINDOW_CLOSE_SELF: 'window:closeSelf',
   WINDOW_IS_FRAMELESS: 'window:isFrameless',
+  /** Renderer → main: the titlebar's colours, for the native caption buttons. */
+  WINDOW_SET_TITLEBAR_COLORS: 'window:setTitleBarColors',
   WINDOW_RELAUNCH: 'window:relaunch',
   // Config
   CONFIG_GET_THEME: 'config:getTheme',
