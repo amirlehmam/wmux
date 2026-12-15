@@ -340,6 +340,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: rgba(var(--ui-overlay-rgb),0.7);
+  white-space: pre-line; /* a translation may break lines with \n */
 }
 
 .browser-pane__setup-cost {

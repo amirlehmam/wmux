@@ -75,6 +75,7 @@
   color: rgba(var(--ui-overlay-rgb), 0.7);
   text-align: center;
   margin-bottom: 20px;
+  white-space: pre-line; /* a translation may break lines with \n */
 }
 
 .tutorial-shortcuts {
