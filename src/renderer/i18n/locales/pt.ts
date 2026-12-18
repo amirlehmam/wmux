@@ -252,6 +252,7 @@ export const pt: Translation = {
   'workspaceRow.orchestratingMany': 'Orquestrando · {count} agentes',
   'workspaceRow.backgroundShellsOne': 'Em segundo plano · {count} shell',
   'workspaceRow.backgroundShellsMany': 'Em segundo plano · {count} shells',
+  'agentRoster.needYouOne': '{count} precisa de você',
   'workspaceRow.claudeRunning': '{working}/{total} em execução',
   'workspaceRow.toolCallsTitle': '{count} chamadas de ferramenta neste espaço de trabalho',
   'workspaceRow.closeWorkspace': 'Fechar espaço de trabalho',
