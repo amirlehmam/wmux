@@ -68,7 +68,9 @@ export default function AgentRosterBanner({ onFocusAgent, onOpenNavigator }: {
         <span className="agent-roster__dot" />
         <span className="agent-roster__count">
           {blocked > 0
-            ? t('agentRoster.needYou', '{count} need you').replace('{count}', String(blocked))
+            ? (blocked === 1
+                ? t('agentRoster.needYouOne', '{count} needs you')
+                : t('agentRoster.needYou', '{count} need you')).replace('{count}', String(blocked))
             : question > 0
               ? t('agentRoster.asking', '{count} asking').replace('{count}', String(question))
               : t('agentRoster.allBusy', '{count} working').replace('{count}', String(working))}

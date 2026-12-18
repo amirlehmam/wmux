@@ -1048,6 +1048,7 @@ export const ko: Translation = {
   'workspaceRow.answerSent': '보냄, 응답 기다리는 중…',
   'workspaceRow.answerTitle': '이 창으로 전환하지 않고 답변하기',
   'agentRoster.needYou': '{count}개 확인 필요',
+  'agentRoster.needYouOne': '{count}개 확인 필요',
   'agentRoster.allBusy': '{count}개 작업 중',
   'agentRoster.alsoWorking': '· {count}개 작업 중',
   'agentRoster.asking': '{count}개가 질문 중',

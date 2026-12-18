@@ -1070,6 +1070,7 @@ export const en = {
 
   // Agent roster banner + navigator — "who needs me?", across workspaces.
   'agentRoster.needYou': '{count} need you',
+  'agentRoster.needYouOne': '{count} needs you',
   'agentRoster.allBusy': '{count} working',
   'agentRoster.alsoWorking': '· {count} working',
   'agentRoster.asking': '{count} asking',

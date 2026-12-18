@@ -835,6 +835,7 @@ export const fr: Translation = {
 
   // Bandeau du roster d'agents + navigateur — « qui m'attend ? », tous espaces confondus.
   'agentRoster.needYou': '{count} vous attendent',
+  'agentRoster.needYouOne': '{count} vous attend',
   'agentRoster.allBusy': '{count} en cours',
   'agentRoster.alsoWorking': '· {count} en cours',
   'agentRoster.asking': '{count} question(s)',
