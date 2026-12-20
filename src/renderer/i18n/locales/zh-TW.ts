@@ -774,6 +774,7 @@ export const zhTW: Translation = {
   'workspaceRow.answerTitle': '不切換到這個窗格也能回答',
   // agent 名單橫幅＋導覽器 —— 跨工作區的「誰需要我？」
   'agentRoster.needYou': '{count} 個需要你處理',
+  'agentRoster.needYouOne': '{count} 個需要你處理',
   'agentRoster.allBusy': '{count} 個工作中',
   'agentRoster.alsoWorking': '· {count} 個工作中',
   'agentRoster.jumpHint': '前往等最久的 agent——{label}',

@@ -993,6 +993,7 @@ export const cs: Translation = {
   'agentBrowser.backToWeb': 'Zpět do vestavěného prohlížeče',
   // Přehled a navigace agentů — počty bez závislosti na skloňování
   'agentRoster.needYou': 'Čeká na vás: {count}',
+  'agentRoster.needYouOne': 'Čeká na vás: {count}',
   'agentRoster.allBusy': 'Pracuje: {count}',
   'agentRoster.alsoWorking': '· pracuje: {count}',
   'agentRoster.asking': 'Ptá se: {count}',
