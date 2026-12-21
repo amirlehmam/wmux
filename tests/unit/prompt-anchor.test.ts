@@ -6,6 +6,7 @@ import {
   anchorFor,
   canAnchor,
   handleScroll,
+  isAutoHeld,
   isEngaged,
   forgetSurface,
   release,
@@ -333,16 +334,25 @@ describe('unattended surfaces', () => {
     expect(isEngaged('surf-a')).toBe(true);
   });
 
-  it('keeps an anchor that was already engaged when the user left — they were reading it', () => {
+  // The terminal's side of leaving a pane (useTerminal's visibility effect):
+  // a hold the anchor made is released, and the pane is back at the bottom.
+  function leave(term: FakeTerminal, surfaceId: string): void {
+    setAttended(surfaceId, false);
+    if (isAutoHeld(surfaceId)) release(surfaceId, term);
+  }
+
+  it('lets go of an engaged anchor the user never scrolled within when they leave', () => {
     const term = fakeTerminal({ rows: 24 });
     anchorAt(term, 'surf-a', at(0));
     term.__write(100);
     __holdNow(term, 'surf-a');
-    setAttended('surf-a', false);
+    expect(isAutoHeld('surf-a')).toBe(true);
+
+    leave(term, 'surf-a');
+    expect(anchorFor('surf-a')).toBeNull();
+    expect(term.__isUserScrolling).toBe(false);
     term.__write(50);
-    __holdNow(term, 'surf-a');
-    expect(isEngaged('surf-a')).toBe(true);
-    expect(term.__state.viewportY).toBe(0);
+    expect(term.__state.viewportY).toBe(term.__state.baseY);
   });
 
   it('keeps the line the user scrolled to after they leave', () => {
@@ -352,10 +362,19 @@ describe('unattended surfaces', () => {
     __holdNow(term, 'surf-a');
     term.__state.viewportY = 50;
     handleScroll(term, 'surf-a');
-    setAttended('surf-a', false);
+    expect(isAutoHeld('surf-a')).toBe(false);
+
+    leave(term, 'surf-a');
     term.__write(20);
     __holdNow(term, 'surf-a');
+    expect(isEngaged('surf-a')).toBe(true);
     expect(term.__state.viewportY).toBe(50);
+  });
+
+  it('is not auto-held while merely armed or with no anchor at all', () => {
+    anchorAt(fakeTerminal({ rows: 24 }), 'surf-a', at(0));
+    expect(isAutoHeld('surf-a')).toBe(false);
+    expect(isAutoHeld('surf-none')).toBe(false);
   });
 
   it('is only about one surface', () => {

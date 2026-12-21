@@ -86,8 +86,9 @@ const anchors = new Map<string, AnchorState>();
  * pane — holds that pane at the prompt with nobody reading it, and switching
  * back shows the top of the answer instead of the latest output. So an anchor
  * that is still only ARMED in an unattended pane is released instead of
- * engaged, and the pane keeps following. One that was already engaged stays:
- * the user was reading it when they left.
+ * engaged, and the pane keeps following. One that already engaged is released
+ * by the terminal as the user leaves (`isAutoHeld`), unless the user scrolled
+ * within it: a line they chose is theirs to come back to.
  *
  * A set of the exceptions, so a surface nothing has reported on is attended,
  * as every surface was before this existed.
@@ -142,6 +143,16 @@ function emit(surfaceId: string, active: boolean, pending: number, force: boolea
 /** The live anchor for a surface, or null. */
 export function anchorFor(surfaceId: string): AnchorState | null {
   return anchors.get(surfaceId) ?? null;
+}
+
+/**
+ * Whether a surface is held where the anchor put it, rather than where the user
+ * scrolled: engaged, with no override. Such a hold is released when the user
+ * leaves the pane (see `unattended`); one the user scrolled within is theirs.
+ */
+export function isAutoHeld(surfaceId: string): boolean {
+  const state = anchors.get(surfaceId);
+  return !!state && state.engaged && state.override === null;
 }
 
 /** Whether a surface is holding its viewport back right now (not merely armed). */

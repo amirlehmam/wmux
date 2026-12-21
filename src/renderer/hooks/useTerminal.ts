@@ -68,6 +68,7 @@ import { applyOsc7Cwd } from '../utils/osc7-cwd';
 import { forgetSurface as forgetPromptLog, handlePromptMark, refreshHighlights } from '../utils/prompt-log';
 import {
   handleScroll as handleAnchorScroll,
+  isAutoHeld as isAnchorAutoHeld,
   isEngaged as isAnchorEngaged,
   noteOutput as notePromptOutput,
   release as releaseAnchor,
@@ -2367,6 +2368,15 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     // A hidden pane must not keep scrolling (#248): rAF would stall anyway, but
     // it would resume the fling on the way back into view — a pane that moves
     // by itself when the user returns to it.
+    // An armed prompt anchor must not engage in a pane nobody is reading, and
+    // one that holds where IT put the view lets go as the user leaves, so the
+    // pane follows again (utils/prompt-anchor.ts, `unattended`). First, so a
+    // hidden pane records itself below as following.
+    const attended = visible && focused;
+    if (surfaceId) {
+      setAnchorAttended(surfaceId, attended);
+      if (!attended && isAnchorAutoHeld(surfaceId)) releaseAnchor(surfaceId, xtermRef.current ?? undefined);
+    }
     if (!visible) {
       cancelFlingRef.current?.();
       // A hidden terminal has released WebGL; showing it again loads a fresh one.
@@ -2376,8 +2386,6 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       const buf = xtermRef.current?.buffer.active;
       if (followOnRevealRef.current === null && buf) followOnRevealRef.current = isFollowingOutput(buf);
     }
-    // An armed prompt anchor must not engage in a pane nobody is reading.
-    if (surfaceId) setAnchorAttended(surfaceId, visible && focused);
     // Track the nested rAFs so they can be cancelled if the terminal is hidden
     // or unmounted before they fire. Otherwise (notably under StrictMode's
     // double-mount) they run fit()/resize/refresh on a disposed terminal and
