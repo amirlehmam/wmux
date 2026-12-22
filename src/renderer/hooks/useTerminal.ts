@@ -68,10 +68,14 @@ import { applyOsc7Cwd } from '../utils/osc7-cwd';
 import { forgetSurface as forgetPromptLog, handlePromptMark, refreshHighlights } from '../utils/prompt-log';
 import {
   handleScroll as handleAnchorScroll,
+  isAutoHeld as isAnchorAutoHeld,
+  isEngaged as isAnchorEngaged,
   noteOutput as notePromptOutput,
   release as releaseAnchor,
   releaseAll as releaseAllAnchors,
+  setAttended as setAnchorAttended,
 } from '../utils/prompt-anchor';
+import { isFollowingOutput, shouldFollowOnReveal } from '../utils/reveal-follow';
 import { withClaudeResume } from './claude-resume-command';
 import '@xterm/xterm/css/xterm.css';
 import { trackTerminal, markTerminalDisposed } from '../utils/terminal-census';
@@ -986,6 +990,9 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   // Read by the bell handler (#335), whose closure outlives every render.
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  // Whether the viewport was following output when this terminal was hidden;
+  // null while it is shown. Read on show (utils/reveal-follow.ts).
+  const followOnRevealRef = useRef<boolean | null>(null);
   // A settled column change replaces the WebGL renderer, as a hide/show does,
   // because that is the only thing that repaired #400's stale glyphs. Read
   // through refs: it fires after the resize that armed it, and only for a
@@ -2361,10 +2368,23 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     // A hidden pane must not keep scrolling (#248): rAF would stall anyway, but
     // it would resume the fling on the way back into view — a pane that moves
     // by itself when the user returns to it.
+    // An armed prompt anchor must not engage in a pane nobody is reading, and
+    // one that holds where IT put the view lets go as the user leaves, so the
+    // pane follows again (utils/prompt-anchor.ts, `unattended`). First, so a
+    // hidden pane records itself below as following.
+    const attended = visible && focused;
+    if (surfaceId) {
+      setAnchorAttended(surfaceId, attended);
+      if (!attended && isAnchorAutoHeld(surfaceId)) releaseAnchor(surfaceId, xtermRef.current ?? undefined);
+    }
     if (!visible) {
       cancelFlingRef.current?.();
       // A hidden terminal has released WebGL; showing it again loads a fresh one.
       widthRebuildRef.current?.cancel();
+      // Recorded once, as it goes hidden: a later run while still hidden (a
+      // focus change) would read a viewport the hidden resize already moved.
+      const buf = xtermRef.current?.buffer.active;
+      if (followOnRevealRef.current === null && buf) followOnRevealRef.current = isFollowingOutput(buf);
     }
     // Track the nested rAFs so they can be cancelled if the terminal is hidden
     // or unmounted before they fire. Otherwise (notably under StrictMode's
@@ -2388,6 +2408,14 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           const dims = replayHoldRef.current.isHolding ? null : fitAddonRef.current?.proposeDimensions();
           if (dims && ptyIdRef.current) {
             window.wmux.pty.resize(ptyIdRef.current, dims.cols, dims.rows);
+          }
+          // After fit(), which is the last resize this show makes. A pane that
+          // was following when hidden follows again, even if a resize while
+          // hidden latched xterm's user-scroll state (utils/reveal-follow.ts).
+          const wasFollowing = followOnRevealRef.current;
+          followOnRevealRef.current = null;
+          if (shouldFollowOnReveal(wasFollowing, !!surfaceId && isAnchorEngaged(surfaceId))) {
+            try { term.scrollToBottom(); } catch { /* no-op */ }
           }
           try { term.refresh(0, term.rows - 1); } catch { /* no-op */ }
           // Refocusing the pane must not take the caret away from an overlay
@@ -2415,6 +2443,11 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       if (raf2 !== null) cancelAnimationFrame(raf2);
     };
   }, [visible, focused, attachGeneration]);
+
+  // The attended set outlives a terminal only if something removes it.
+  useEffect(() => () => {
+    if (surfaceId) setAnchorAttended(surfaceId, true);
+  }, [surfaceId]);
 
   return { terminalRef, fit, xtermRef, searchAddonRef, ptyIdRef };
 }

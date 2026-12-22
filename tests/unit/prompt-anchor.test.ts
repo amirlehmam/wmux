@@ -6,10 +6,12 @@ import {
   anchorFor,
   canAnchor,
   handleScroll,
+  isAutoHeld,
   isEngaged,
   forgetSurface,
   release,
   releaseAll,
+  setAttended,
   __holdNow,
   __resetAnchors,
   type AnchorEventDetail,
@@ -288,5 +290,104 @@ describe('release, releaseAll and forgetSurface', () => {
     term.__state.type = 'alternate';
     __holdNow(term, 'surf-a');
     expect(anchorFor('surf-a')).toBeNull();
+  });
+});
+
+describe('unattended surfaces', () => {
+  // The bug report: "doesn't follow chat on unfocused convos". A prompt sent to
+  // a pane the user is not in (or left right after submitting) engaged once the
+  // answer passed a screen, so switching back showed the top of the answer.
+  it('releases an armed anchor instead of engaging it, and keeps following', () => {
+    const term = fakeTerminal({ rows: 24 });
+    anchorAt(term, 'surf-a', at(0));
+    term.__onScroll = () => handleScroll(term, 'surf-a');
+    setAttended('surf-a', false);
+
+    term.__write(100);
+    __holdNow(term, 'surf-a');
+    expect(anchorFor('surf-a')).toBeNull();
+    expect(term.__isUserScrolling).toBe(false);
+    expect(term.__state.viewportY).toBe(term.__state.baseY);
+    expect(events.filter((e) => e.active)).toEqual([]);
+
+    term.__write(50);
+    expect(term.__state.viewportY).toBe(term.__state.baseY);
+  });
+
+  it('never engages an anchor armed in a pane that is already unattended', () => {
+    const term = fakeTerminal({ rows: 24 });
+    term.__write(100);
+    setAttended('surf-a', false);
+    // Re-anchoring with a full screen of scrollback would engage immediately.
+    anchorAt(term, 'surf-a', at(10));
+    expect(isEngaged('surf-a')).toBe(false);
+    expect(term.__isUserScrolling).toBe(false);
+  });
+
+  it('still engages for the pane the user is in', () => {
+    const term = fakeTerminal({ rows: 24 });
+    setAttended('surf-a', false);
+    setAttended('surf-a', true);
+    anchorAt(term, 'surf-a', at(0));
+    term.__write(100);
+    __holdNow(term, 'surf-a');
+    expect(isEngaged('surf-a')).toBe(true);
+  });
+
+  // The terminal's side of leaving a pane (useTerminal's visibility effect):
+  // a hold the anchor made is released, and the pane is back at the bottom.
+  function leave(term: FakeTerminal, surfaceId: string): void {
+    setAttended(surfaceId, false);
+    if (isAutoHeld(surfaceId)) release(surfaceId, term);
+  }
+
+  it('lets go of an engaged anchor the user never scrolled within when they leave', () => {
+    const term = fakeTerminal({ rows: 24 });
+    anchorAt(term, 'surf-a', at(0));
+    term.__write(100);
+    __holdNow(term, 'surf-a');
+    expect(isAutoHeld('surf-a')).toBe(true);
+
+    leave(term, 'surf-a');
+    expect(anchorFor('surf-a')).toBeNull();
+    expect(term.__isUserScrolling).toBe(false);
+    term.__write(50);
+    expect(term.__state.viewportY).toBe(term.__state.baseY);
+  });
+
+  it('keeps the line the user scrolled to after they leave', () => {
+    const term = fakeTerminal({ rows: 24 });
+    anchorAt(term, 'surf-a', at(0));
+    term.__write(200);
+    __holdNow(term, 'surf-a');
+    term.__state.viewportY = 50;
+    handleScroll(term, 'surf-a');
+    expect(isAutoHeld('surf-a')).toBe(false);
+
+    leave(term, 'surf-a');
+    term.__write(20);
+    __holdNow(term, 'surf-a');
+    expect(isEngaged('surf-a')).toBe(true);
+    expect(term.__state.viewportY).toBe(50);
+  });
+
+  it('is not auto-held while merely armed or with no anchor at all', () => {
+    anchorAt(fakeTerminal({ rows: 24 }), 'surf-a', at(0));
+    expect(isAutoHeld('surf-a')).toBe(false);
+    expect(isAutoHeld('surf-none')).toBe(false);
+  });
+
+  it('is only about one surface', () => {
+    const a = fakeTerminal({ rows: 24 });
+    const b = fakeTerminal({ rows: 24 });
+    setAttended('surf-a', false);
+    anchorAt(a, 'surf-a', at(0));
+    anchorAt(b, 'surf-b', at(0));
+    a.__write(100);
+    b.__write(100);
+    __holdNow(a, 'surf-a');
+    __holdNow(b, 'surf-b');
+    expect(anchorFor('surf-a')).toBeNull();
+    expect(isEngaged('surf-b')).toBe(true);
   });
 });

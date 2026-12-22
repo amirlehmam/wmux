@@ -77,6 +77,24 @@ interface AnchorState {
 /** surfaceId → anchor, present only while that surface is anchored. */
 const anchors = new Map<string, AnchorState>();
 
+/**
+ * Surfaces nobody is attending to: not both visible and focused.
+ *
+ * An anchor exists for someone reading the start of an answer while it is
+ * still being written. Engaging one in a pane the user is not in — they
+ * submitted and moved on, or another agent sent the prompt into a background
+ * pane — holds that pane at the prompt with nobody reading it, and switching
+ * back shows the top of the answer instead of the latest output. So an anchor
+ * that is still only ARMED in an unattended pane is released instead of
+ * engaged, and the pane keeps following. One that already engaged is released
+ * by the terminal as the user leaves (`isAutoHeld`), unless the user scrolled
+ * within it: a line they chose is theirs to come back to.
+ *
+ * A set of the exceptions, so a surface nothing has reported on is attended,
+ * as every surface was before this existed.
+ */
+const unattended = new Set<string>();
+
 /** Surfaces with a correction owed on the next frame. */
 const dirty = new Set<string>();
 let frame: number | null = null;
@@ -125,6 +143,16 @@ function emit(surfaceId: string, active: boolean, pending: number, force: boolea
 /** The live anchor for a surface, or null. */
 export function anchorFor(surfaceId: string): AnchorState | null {
   return anchors.get(surfaceId) ?? null;
+}
+
+/**
+ * Whether a surface is held where the anchor put it, rather than where the user
+ * scrolled: engaged, with no override. Such a hold is released when the user
+ * leaves the pane (see `unattended`); one the user scrolled within is theirs.
+ */
+export function isAutoHeld(surfaceId: string): boolean {
+  const state = anchors.get(surfaceId);
+  return !!state && state.engaged && state.override === null;
 }
 
 /** Whether a surface is holding its viewport back right now (not merely armed). */
@@ -214,6 +242,13 @@ function hold(terminal: Terminal, surfaceId: string): void {
     // would be a no-op that also told xterm we are NOT user-scrolling.
     state.engaged = false;
     state.pending = 0;
+    return;
+  }
+
+  if (!state.engaged && unattended.has(surfaceId)) {
+    // Nobody is reading this pane: keep following instead (see `unattended`).
+    // No scroll is needed, because an armed anchor never moved the viewport.
+    release(surfaceId);
     return;
   }
 
@@ -329,6 +364,17 @@ export function handleScroll(terminal: Terminal, surfaceId: string): void {
   }
 }
 
+/**
+ * Report whether the user is attending to a surface: it is visible AND it is
+ * the focused pane. A visible split next to the focused pane is not attended.
+ * Kept apart from `forgetSurface`, which a Clear also runs on a live surface:
+ * the terminal reports `true` when it unmounts, which drops the entry.
+ */
+export function setAttended(surfaceId: string, attended: boolean): void {
+  if (attended) unattended.delete(surfaceId);
+  else unattended.add(surfaceId);
+}
+
 /** Drop everything for a surface (PTY exit, pane close, terminal disposal). */
 export function forgetSurface(surfaceId: string): void {
   const had = anchors.delete(surfaceId);
@@ -342,6 +388,7 @@ export function __resetAnchors(): void {
   anchors.clear();
   dirty.clear();
   lastEventAt.clear();
+  unattended.clear();
   selfScrolling = 0;
   if (frame !== null) {
     cancelAnimationFrame(frame);
