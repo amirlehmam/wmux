@@ -289,6 +289,22 @@ export default function WorkspaceSettings() {
       </p>
 
       <div className="settings-row">
+        <label className="settings-label">{t('settings.workspacePanel.restoreAsleep', 'Start only the active workspace')}</label>
+        <input
+          type="checkbox"
+          className="settings-toggle"
+          checked={workspacePrefs.restoreAsleep}
+          onChange={(e) => setWorkspacePrefs({ restoreAsleep: e.target.checked })}
+        />
+      </div>
+      <p className="settings-hint">
+        {t(
+          'settings.workspacePanel.restoreAsleepHint',
+          'When wmux opens, the other workspaces stay asleep in the sidebar, with no processes and almost no memory, until you click them. To put one to sleep yourself, right-click it: its processes stop, its layout stays, and an agent conversation is resumed on waking if its setting below is on.',
+        )}
+      </p>
+
+      <div className="settings-row">
         <label className="settings-label">{t('settings.workspacePanel.restoreClaudeSessions', 'Resume Claude Code sessions on restore')}</label>
         <input
           type="checkbox"

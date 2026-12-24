@@ -248,6 +248,7 @@ export const pt: Translation = {
   // Sidebar — linha do espaço de trabalho: cadeia de texto de status
   'workspaceRow.needsYou': 'Precisa de você',
   'workspaceRow.needsYouCount': 'Precisa de você · {count}',
+  'workspaceRow.asleep': 'Suspenso',
   'workspaceRow.idle': 'Ocioso',
   'workspaceRow.running': 'Em execução',
   'workspaceRow.sessionRunning': 'Em execução…',
@@ -521,6 +522,8 @@ export const pt: Translation = {
   'settings.workspacePanel.confirmClose': 'Confirmar antes de fechar uma sessão',
   'settings.workspacePanel.confirmCloseHint':
     'Pede confirmação antes que o botão ×, o menu de contexto ou Ctrl+Shift+W feche uma sessão — um clique acidental não pode derrubar agentes que ainda não salvaram seu estado. Fechamentos vindos da CLI e de agentes nunca pedem confirmação.',
+  'settings.workspacePanel.restoreAsleep': 'Iniciar somente o workspace ativo',
+  'settings.workspacePanel.restoreAsleepHint': 'Ao abrir o wmux, os outros workspaces ficam suspensos na barra lateral, sem processos e quase sem memória, até você clicar neles. Para suspender um, clique nele com o botão direito: os processos param, o layout permanece e a conversa de um agente é retomada ao reativar se a opção dele abaixo estiver ativada.',
   'settings.workspacePanel.restoreClaudeSessions': 'Retomar sessões do Claude Code ao restaurar',
   'settings.workspacePanel.restoreClaudeSessionsHint': 'Quando o wmux restaura uma sessão, relança cada terminal que estava executando o Claude Code com `claude --resume`, no diretório em que estava. Desativado por padrão: cada painel desses inicia um agente de uma só vez. Painéis cuja conversa o Claude não tem mais são ignorados, e um Claude que você encerrou normalmente não é retomado.',
   'settings.workspacePanel.autoOpenDiff': 'Abrir aba de diff automaticamente nas edições do agente',
@@ -860,6 +863,8 @@ export const pt: Translation = {
   'settings.changelog.openOnGithub': "Abrir no GitHub",
   'settings.changelog.noNotes': "Esta versão não tem notas.",
   'settings.tab.inventory': "Skills e MCP",
+  'ctx.sleep': 'Suspender (encerra os processos)',
+  'ctx.wake': 'Reativar',
   'ctx.saveAsLayout': "Salvar como predefinição de layout…",
   'layoutSave.title': "Salvar predefinição de layout",
   'layoutSave.nameLabel': "Nome da predefinição",

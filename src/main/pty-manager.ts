@@ -939,6 +939,9 @@ export class PtyManager {
     };
 
     ptyProcess.onData((data) => {
+      // Killed, and its surface id already runs a new shell (#504): what the old
+      // one still had in its pipe is not the new one's output.
+      if (this.replaced(id, entry)) return;
       // Answer DA1 probes in-process so the prompt never stalls or leaks the
       // reply (see DA1_QUERY note above). Only the escape character is common
       // enough to warrant the cheap guard before the regex scan.
@@ -959,7 +962,9 @@ export class PtyManager {
       for (const listener of entry.exitListeners) {
         listener(exitCode);
       }
-      this.ptys.delete(id);
+      // Only its own entry: a surface put to sleep and woken again (#504) has a
+      // new shell under this id before the old one's exit arrives.
+      if (this.ptys.get(id) === entry) this.ptys.delete(id);
     });
 
     // Recorded after the listeners are attached but before returning, so a
@@ -1114,6 +1119,12 @@ export class PtyManager {
     } catch {
       // Exited between the liveness check and the call — nothing to clear.
     }
+  }
+
+  /** Whether another PTY has taken over `entry`'s surface id. */
+  private replaced(id: SurfaceId, entry: PtyEntry): boolean {
+    const current = this.ptys.get(id);
+    return current !== undefined && current !== entry;
   }
 
   kill(id: SurfaceId): void {

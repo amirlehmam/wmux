@@ -600,6 +600,11 @@ export interface WorkspacePrefs {
    * still on disk.
    */
   restoreClaudeSessions: boolean;
+  /**
+   * Opt-in: a restored session starts only its active workspace; the others stay
+   * asleep until they are selected (#504).
+   */
+  restoreAsleep: boolean;
   /** Opt-in capture and restoration of each tab's exact Codex conversation. */
   restoreCodexSessions: boolean;
   /**
@@ -679,6 +684,7 @@ export const DEFAULT_WORKSPACE_PREFS: WorkspacePrefs = {
   closeToTray: false,
   defaultLayoutId: null,
   restoreClaudeSessions: false,
+  restoreAsleep: false,
   restoreCodexSessions: false,
   restoreOpencodeSessions: false,
   restoreAgySessions: false,

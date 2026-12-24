@@ -27,8 +27,10 @@ function treeHasTerminal(node: SplitNode, id: string): boolean {
   return node.surfaces.some((s) => s.id === id && s.type === 'terminal');
 }
 
+// A sleeping workspace's terminals are dropped like closed ones (#504): their
+// shells are gone, and the emulator is most of what a hidden pane costs here.
 function surfaceIsAlive(id: string): boolean {
-  return useStore.getState().workspaces.some((ws) => treeHasTerminal(ws.splitTree, id));
+  return useStore.getState().workspaces.some((ws) => !ws.asleep && treeHasTerminal(ws.splitTree, id));
 }
 
 export const terminalKeepAlive = new TerminalKeepAlive<TerminalPaneProps>({

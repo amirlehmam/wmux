@@ -8,7 +8,7 @@ import { popupBrowserContextMenu } from './browser-context-menu-popup';
 import { isSystemBrowserUrl } from '../shared/browser-context-menu';
 import * as path from 'path';
 import { promises as fsp } from 'fs';
-import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type InsertionResult, type ExplorerListError } from '../shared/types';
+import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type SplitNode, type InsertionResult, type ExplorerListError } from '../shared/types';
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
 import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
@@ -346,6 +346,21 @@ function ownAgentBrowserSurface(surfaceId: SurfaceId, webContents: Electron.WebC
       closeAgentBrowserSession(ownedSurfaceId);
     }
   });
+}
+
+function terminalIds(node: SplitNode): SurfaceId[] {
+  if (node.type === 'leaf') return node.surfaces.filter((s) => s.type === 'terminal').map((s) => s.id);
+  return [...terminalIds(node.children[0]), ...terminalIds(node.children[1])];
+}
+
+/**
+ * The PTY that just exited (`pid`) is no longer the one behind this surface: it
+ * was put to sleep and woken before the exit arrived (#504). Its exit must not
+ * clear the state, or announce the end, of the shell that replaced it.
+ */
+function surfaceTakenOver(id: SurfaceId, pid: number | undefined): boolean {
+  const current = ptyManager.getPid(id);
+  return current !== undefined && current !== pid;
 }
 
 function ownsLiveSurface(surfaceId: unknown, webContents: Electron.WebContents): surfaceId is SurfaceId {
@@ -711,7 +726,15 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       // which bytes came first (#254). Last-wins across forwarders.
       if (window) bindRemoteSurface(id, window.webContents);
       const unsubData = ptyManager.onData(id, (data) => batcher.push(data));
+      const pid = ptyManager.getPid(id);
       const unsubExit = ptyManager.onExit(id, (code) => {
+        if (surfaceTakenOver(id, pid)) {
+          batcher.dispose();
+          if (flow) stopFlowControl(id, flow);
+          unsubData();
+          unsubExit();
+          return;
+        }
         // Trailing output must land before the exit notification, or the
         // renderer paints the exit over bytes still sitting in the window.
         batcher.flush();
@@ -796,6 +819,24 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     if (owner !== undefined ? owner !== _event.sender.id : !closedHistory) return;
     ptyManager.kill(id);
     forgetSurface(id);
+  });
+
+  // Put a workspace to sleep (#504): its shells stop, its surfaces stay. Unlike
+  // PTY_KILL this is not a close, so saved terminal output is kept. The ids are
+  // read BEFORE the kill, while main still knows which conversation each pane
+  // holds, and go back in the tree for the next spawn to resume.
+  ipcMain.handle(IPC_CHANNELS.PTY_SLEEP, (event, tree: SplitNode) => {
+    if (!isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized terminal owner');
+    const stamped = stampAgentSessionIds(tree);
+    for (const id of terminalIds(tree)) {
+      if (!ownsLiveSurface(id, event.sender)) continue;
+      ptyManager.kill(id);
+      // Now rather than on the exit event, which a quick wake can overtake.
+      clearAgentState(id);
+      clearActivity(id);
+      forgetSurface(id);
+    }
+    return stamped;
   });
 
   ipcMain.handle(IPC_CHANNELS.PTY_HAS, (_event, id: SurfaceId) => {
@@ -1330,6 +1371,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
 
   ipcMain.handle(IPC_CHANNELS.SESSION_SAVE_NAMED, (_event, session: any) => {
     for (const workspace of session.workspaces ?? []) {
+      if (workspace.asleep) continue; // stamped when it went to sleep (#504)
       workspace.splitTree = stampAgentSessionIds(workspace.splitTree);
     }
     saveNamedSession(session);
@@ -2382,7 +2424,15 @@ export function setupAgentPtyForwarding(surfaceId: string, window: BrowserWindow
   });
   bindRemoteSurface(surfaceId, window.webContents);
   const unsubData = ptyManager.onData(surfaceId as SurfaceId, (data) => batcher.push(data));
+  const pid = ptyManager.getPid(surfaceId as SurfaceId);
   const unsubExit = ptyManager.onExit(surfaceId as SurfaceId, (code) => {
+    if (surfaceTakenOver(surfaceId as SurfaceId, pid)) {
+      batcher.dispose();
+      stopFlowControl(surfaceId, flow);
+      unsubData();
+      unsubExit();
+      return;
+    }
     batcher.flush();
     batcher.dispose();
     stopFlowControl(surfaceId, flow);

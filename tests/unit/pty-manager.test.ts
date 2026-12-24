@@ -92,6 +92,38 @@ describe('PtyManager', { timeout: 60_000 }, () => {
     expect(reused.launchShell).toBe('cmd.exe /q');
   });
 
+  // #504: sleeping a workspace kills its shells and waking it reuses their ids,
+  // possibly before the old shells' exits have arrived.
+  it('a killed PTY exiting late leaves the shell that took over its id alone', () => {
+    const fakes = [101, 102].map((pid) => {
+      const on: { data?: (d: string) => void; exit?: (e: { exitCode: number }) => void } = {};
+      return Object.assign(new EventEmitter(), { handlers: on, pid, kill: vi.fn(), resume: vi.fn(), write: vi.fn(),
+        onData: (cb: (d: string) => void) => { on.data = cb; }, onExit: (cb: (e: { exitCode: number }) => void) => { on.exit = cb; } });
+    });
+    const spawn = vi.spyOn(nodePty, 'spawn')
+      .mockReturnValueOnce(fakes[0] as unknown as nodePty.IPty).mockReturnValueOnce(fakes[1] as unknown as nodePty.IPty);
+    try {
+      const manager = new PtyManager();
+      const options = { surfaceId: 'surf-sleep' as SurfaceId, shell: TEST_SHELL, cwd: 'C:\\', env: TEST_ENV };
+      const { id } = manager.create(options);
+      const oldData = vi.fn();
+      manager.onData(id, oldData);
+      // Not manager.kill: it would taskkill whatever owns the made-up pid.
+      (manager as unknown as { ptys: Map<string, unknown> }).ptys.delete(id);
+      expect(manager.create(options).reused).toBe(false);
+
+      fakes[0].handlers.data!('leftover');
+      fakes[0].handlers.exit!({ exitCode: 1 });
+      expect(oldData).not.toHaveBeenCalled();
+      expect(manager.getPid(id)).toBe(102);
+
+      fakes[1].handlers.exit!({ exitCode: 0 });
+      expect(manager.has(id)).toBe(false);
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
   it('inherits the WSL shell chosen for a POSIX cwd', () => {
     const fakePty = Object.assign(new EventEmitter(), {
       pid: 0, onData: vi.fn(), onExit: vi.fn(), kill: vi.fn(),

@@ -210,6 +210,7 @@ export function initPipeBridge(): void {
       // history to load before the requested navigation can even start.
       store.updateWorkspaceMetadata(ws.id, { browserOpen: true, browserPanelStartBlank: true });
     }
+    store.wakeWorkspace(ws.id);
     return { surfaceId: `browser-${ws.id}` };
   };
 
@@ -313,6 +314,7 @@ export function initPipeBridge(): void {
 
     const newTree = splitNode(ws.splitTree, targetPaneId, newPaneId, surfaceType, direction);
     store.updateSplitTree(wsId, newTree);
+    store.wakeWorkspace(wsId); // a new pane needs a shell (#504)
 
     const newLeaf = findLeaf(newTree, newPaneId);
     const surfaceId = newLeaf?.surfaces?.[0]?.id || null;
@@ -391,6 +393,7 @@ export function initPipeBridge(): void {
     const surfaceType = (params.type || 'terminal') as SurfaceType;
     const { tree: newTree, newPaneIds, cols, rows } = buildGridLayout(ws.splitTree, anchorPaneId, count, surfaceType);
     store.updateSplitTree(wsId, newTree);
+    store.wakeWorkspace(wsId); // a new pane needs a shell (#504)
 
     // Resolve surface IDs for the newly-created panes so callers can target them directly.
     const newPanes = newPaneIds.map(pid => {
@@ -430,6 +433,7 @@ export function initPipeBridge(): void {
       );
       if (!result) return null;
       store.updateSplitTree(ws.id, result.tree);
+      store.wakeWorkspace(ws.id);
 
       const newPanes = result.newPaneIds.map(pid => ({
         paneId: pid,
@@ -496,6 +500,7 @@ export function initPipeBridge(): void {
       ...(params?.background ? { background: true } : {}),
     });
     if (!surfaceId) return null;
+    useStore.getState().wakeWorkspace(target.wsId);
     return { surfaceId, paneId: target.paneId };
   };
 

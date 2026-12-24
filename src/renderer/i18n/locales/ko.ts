@@ -189,6 +189,8 @@ export const ko: Translation = {
   'ctx.pin': '작업 공간 고정',
   'ctx.unpin': '작업 공간 고정 해제',
   'ctx.rename': '작업 공간 이름 변경…',
+  'ctx.sleep': '절전 (프로세스 종료)',
+  'ctx.wake': '깨우기',
   'ctx.saveAsLayout': '레이아웃 프리셋으로 저장…',
   'layoutSave.title': '레이아웃 프리셋 저장',
   'layoutSave.nameLabel': '프리셋 이름',
@@ -331,6 +333,7 @@ export const ko: Translation = {
   'workspaceRow.needsYou': '확인 필요',
   'workspaceRow.question': '질문이 있습니다',
   'workspaceRow.needsYouCount': '확인 필요 · {count}',
+  'workspaceRow.asleep': '절전 중',
   'workspaceRow.idle': '대기 중',
   'workspaceRow.running': '실행 중',
   'workspaceRow.sessionRunning': '실행 중…',
@@ -764,6 +767,8 @@ export const ko: Translation = {
     '복원된 각 탭의 pi 세션을 원래 디렉터리에서 `pi --session <path>`로 정확히 다시 엽니다.\nwmux pi 확장(상태 훅 켜짐)이 필요합니다.\n세션은 pi가 파일을 기록한 뒤(첫 응답 이후) 저장됩니다.\n종료한 pi는 다시 열지 않으며, /new, /resume, /fork로 세션을 바꾸면 새 세션이 기록됩니다.\n세션 파일이 없거나 비어 있는 탭은 새 세션으로 열지 않고 건너뜁니다.',
   'settings.workspacePanel.restoreCodexSessionsHint':
     '복원된 각 탭에서 원래의 Codex 대화를 정확히 다시 엽니다.\n이 옵션을 켠 뒤 새 wmux 터미널에서 codex를 실행하세요.\nNode.js와 PowerShell 또는 명령 프롬프트용 Windows 네이티브 Codex CLI가 필요합니다.\n정상적으로 종료한 세션은 다시 열지 않습니다.',
+  'settings.workspacePanel.restoreAsleep': '활성 워크스페이스만 시작',
+  'settings.workspacePanel.restoreAsleepHint': 'wmux를 열 때 나머지 워크스페이스는 클릭하기 전까지 프로세스 없이 메모리도 거의 쓰지 않고 사이드바에 절전 상태로 남습니다. 직접 절전하려면 워크스페이스를 마우스 오른쪽 버튼으로 클릭하세요. 프로세스는 종료되고 레이아웃은 유지되며, 아래의 해당 설정이 켜져 있으면 깨울 때 에이전트 대화를 이어서 엽니다.',
   'settings.workspacePanel.restoreClaudeSessions': '복원 시 Claude Code 세션 이어서 열기',
   'settings.workspacePanel.restoreClaudeSessionsHint':
     'wmux가 세션을 복원할 때, Claude Code를 실행하던 터미널마다 원래 디렉터리에서 `claude --resume`으로 다시 실행합니다.\n이런 창이 모두 한꺼번에 에이전트를 시작하므로 기본값은 꺼짐입니다.\nClaude에 대화가 남아 있지 않은 창은 건너뛰고, 정상적으로 종료한 Claude는 이어서 열지 않습니다.',

@@ -4,7 +4,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
   type AgentViewerBridge, type AgentViewerEvent, type AgentInventory,
-  type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
+  type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart, type SplitNode,
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { BrowserHistory } from '../shared/browser-history';
@@ -87,6 +87,9 @@ contextBridge.exposeInMainWorld('wmux', {
       ipcRenderer.send(IPC_CHANNELS.PTY_CLEAR, id),
     kill: (id: string) =>
       ipcRenderer.send(IPC_CHANNELS.PTY_KILL, id),
+    // Stops every shell in the tree without closing its surfaces (#504).
+    sleep: (tree: SplitNode) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PTY_SLEEP, tree) as Promise<SplitNode>,
     has: (id: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.PTY_HAS, id),
     // One channel listener each, dispatching by surface id (#484): with one

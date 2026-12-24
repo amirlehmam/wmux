@@ -243,7 +243,7 @@ describe('every parent that hides a browser pane says so', () => {
     expect(panel).not.toMatch(/display:/);
     expect(panel).toMatch(/visibility: ws\.id === activeWorkspaceId \? 'visible' : 'hidden'/);
     expect(panel).toMatch(/visible=\{ws\.id === activeWorkspaceId\}/);
-    expect(app).toContain('openBrowserWorkspaces = workspaces.filter((ws) => ws.browserOpen && !ws.browserPanelDocked)');
+    expect(app).toContain('openBrowserWorkspaces = workspaces.filter((ws) => !ws.asleep && ws.browserOpen && !ws.browserPanelDocked)');
     expect(app).toContain('openBrowserWorkspaces.map((ws)');
     expect(app).toContain("position: sideBrowserVisible ? 'relative' : 'absolute'");
   });

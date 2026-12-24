@@ -1,9 +1,9 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
-import { WorkspaceId, WorkspaceInfo, SplitNode, SavedLayout } from '../../shared/types';
+import { WorkspaceId, WorkspaceInfo, SplitNode, SavedLayout, SurfaceRef } from '../../shared/types';
 import { isPosixPath } from '../../shared/paths';
 import { buildWorkspaceTree, WorkspaceLayout, instantiateLayout, freezeSurfaceCwds, dropEphemeralSurfaces, dropCodeContent, mergeStartupCommands } from './split-utils';
-import { killDroppedSurfaces, killTreeTerminalPtys, notifyWorkspaceClosed } from './pty-teardown';
+import { announceTreeAsleep, killDroppedSurfaces, stopTreeForSleep, killTreeTerminalPtys, notifyWorkspaceClosed } from './pty-teardown';
 // The one module that owns every tab-label rule. It is pure (no React), so the
 // store importing it pulls in nothing but the label helpers.
 import { deriveWorkspaceTitle } from '../components/SplitPane/surface-label';
@@ -18,6 +18,7 @@ const identityT: T = (_key, fallback) => fallback ?? _key;
 // for `workspacePrefs`), so pull both out through one cast.
 type SettingsReach = {
   workspacePrefs?: {
+    restoreAsleep?: boolean;
     defaultLayoutId?: string | null;
     newWorkspacePanes?: number;
     newWorkspaceLayout?: WorkspaceLayout;
@@ -59,6 +60,33 @@ function resolveDefaultLayout(get: () => unknown): { splitTree: SplitNode; layou
       settings.workspacePrefs?.newWorkspaceLayout ?? 'grid',
     ),
   };
+}
+
+function treeSurfaces(tree: SplitNode): SurfaceRef[] {
+  return tree.type === 'leaf' ? tree.surfaces : [...treeSurfaces(tree.children[0]), ...treeSurfaces(tree.children[1])];
+}
+
+/** `ws` awake, or `ws` itself when it already is. */
+function awake(ws: WorkspaceInfo): WorkspaceInfo {
+  return ws.asleep ? { ...ws, asleep: undefined } : ws;
+}
+
+/** The awake workspace nearest to `id` in the sidebar, the one after it first. */
+function nearestAwake(workspaces: WorkspaceInfo[], id: WorkspaceId): WorkspaceInfo | undefined {
+  const from = workspaces.findIndex((w) => w.id === id);
+  for (let d = 1; d < workspaces.length; d++) {
+    for (const ws of [workspaces[from + d], workspaces[from - d]]) if (ws && !ws.asleep) return ws;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a workspace can be put to sleep (#504). The active one hands over to
+ * another awake workspace, so it cannot when it is the only one.
+ */
+export function canSleepWorkspace(workspaces: WorkspaceInfo[], activeId: WorkspaceId | null, id: WorkspaceId): boolean {
+  const ws = workspaces.find((w) => w.id === id);
+  return !!ws && !ws.asleep && (id !== activeId || !!nearestAwake(workspaces, id));
 }
 
 /**
@@ -128,7 +156,16 @@ export interface WorkspaceSlice {
   confirmPendingClose(): void;
   /** Dialog "Cancel" / Escape: drop the queue, close nothing. */
   cancelPendingClose(): void;
+  /** Selecting a sleeping workspace wakes it. */
   selectWorkspace(id: WorkspaceId): void;
+  /**
+   * Stop everything a workspace runs and keep the workspace (#504). Its
+   * processes end, as they do when wmux closes. False when it cannot sleep, or
+   * when main could not stop its shells.
+   */
+  sleepWorkspace(id: WorkspaceId): Promise<boolean>;
+  /** Start a sleeping workspace without selecting it. */
+  wakeWorkspace(id: WorkspaceId): void;
   renameWorkspace(id: WorkspaceId, title: string): void;
   reorderWorkspaces(ids: WorkspaceId[]): void;
   updateWorkspaceMetadata(id: WorkspaceId, partial: Partial<WorkspaceInfo>): void;
@@ -270,7 +307,7 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
       }
 
       return {
-        workspaces: next,
+        workspaces: next.map((w) => (w.id === nextActiveId ? awake(w) : w)),
         activeWorkspaceId: nextActiveId,
         pendingCloseWorktree: state.pendingCloseWorktree?.id === id ? null : state.pendingCloseWorktree,
       };
@@ -315,7 +352,47 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
   },
 
   selectWorkspace(id: WorkspaceId): void {
-    set({ activeWorkspaceId: id });
+    set((state) => ({
+      activeWorkspaceId: id,
+      ...(state.workspaces.some((w) => w.id === id && w.asleep)
+        ? { workspaces: state.workspaces.map((w) => (w.id === id ? awake(w) : w)) } : {}),
+    }));
+  },
+
+  async sleepWorkspace(id: WorkspaceId): Promise<boolean> {
+    const { workspaces, activeWorkspaceId } = get();
+    if (!canSleepWorkspace(workspaces, activeWorkspaceId, id)) return false;
+    if (id === activeWorkspaceId) get().selectWorkspace(nearestAwake(workspaces, id)!.id);
+    const tree = workspaces.find((w) => w.id === id)!.splitTree;
+    let stamped: SplitNode;
+    try {
+      stamped = await stopTreeForSleep(tree);
+    } catch {
+      return false;
+    }
+    const byId = new Map(treeSurfaces(stamped).map((s) => [s.id, s]));
+    // The tree may have changed while main answered: take main's surfaces, keep
+    // the current shape.
+    const merge = (node: SplitNode): SplitNode => node.type === 'leaf'
+      ? { ...node, surfaces: node.surfaces.map((s) => byId.get(s.id) ?? s) }
+      : { ...node, children: [merge(node.children[0]), merge(node.children[1])] };
+    set((state) => ({
+      workspaces: state.workspaces.map((w) => (w.id === id ? {
+        ...w,
+        asleep: true,
+        splitTree: freezeSurfaceCwds(merge(w.splitTree)),
+        // These described the shells that just stopped.
+        shellState: undefined,
+        ports: undefined,
+      } : w)),
+    }));
+    announceTreeAsleep(stamped);
+    return true;
+  },
+
+  wakeWorkspace(id: WorkspaceId): void {
+    if (!get().workspaces.some((w) => w.id === id && w.asleep)) return;
+    set((state) => ({ workspaces: state.workspaces.map((w) => (w.id === id ? awake(w) : w)) }));
   },
 
   renameWorkspace(id: WorkspaceId, title: string): void {
@@ -388,6 +465,17 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
       typeof activeIndex === 'number' && newWorkspaces.length > 0
         ? Math.max(0, Math.min(activeIndex, newWorkspaces.length - 1))
         : 0;
+
+    // Asleep (#504): saved that way, or every workspace but the active one when
+    // the user asked for it. Not one whose terminals are running right now: Load
+    // session keeps those alive, and a sleeping workspace has no pane to hold them.
+    const restoreAsleep = !!(get() as SettingsReach).workspacePrefs?.restoreAsleep;
+    const running = new Set(get().workspaces.filter((w) => !w.asleep)
+      .flatMap((w) => treeSurfaces(w.splitTree)).map((s) => s.id));
+    newWorkspaces.forEach((ws, i) => {
+      if (i === clampedIndex || !(restoreAsleep || workspaceConfigs[i].asleep)) return;
+      if (!treeSurfaces(ws.splitTree).some((s) => running.has(s.id))) ws.asleep = true;
+    });
 
     // Load session swaps the whole layout at once, so it is a close path too
     // (#361): whatever the old layout held and the new one does not must lose

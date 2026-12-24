@@ -434,7 +434,7 @@ function mouseModesFor(surfaceId: string): MouseModeState {
 // on RemountSnapshotCache. Bounded, and only for surfaces still in the store.
 const surfaceBufferCache = new RemountSnapshotCache({
   capacity: 32,
-  isOpen: (surfaceId) => useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId)),
+  isOpen: (surfaceId) => useStore.getState().workspaces.some((ws) => !ws.asleep && treeHasSurface(ws.splitTree, surfaceId)),
 });
 
 // Live xterm instances keyed by surfaceId, so the pipe bridge can read screen
@@ -625,6 +625,21 @@ export function forgetClosedTerminal(surfaceId: string): void {
   surfaceOutputSeq.delete(surfaceId);
   pendingPaneNotices.delete(surfaceId);
   surfaceBufferCache.forget(surfaceId);
+}
+
+/**
+ * The surface's workspace went to sleep (#504): drop what described the program
+ * that stopped, so the shell started on waking does not inherit it. The title
+ * and the saved output belong to the surface, which is still open.
+ */
+export function forgetSleepingTerminal(surfaceId: string): void {
+  surfaceMouseModes.delete(surfaceId);
+  wheelLineAccum.delete(surfaceId);
+  touchReportCarry.delete(surfaceId);
+  surfaceOutputSeq.delete(surfaceId);
+  pendingPaneNotices.delete(surfaceId);
+  surfaceBufferCache.forget(surfaceId);
+  forgetPtyAck(surfaceId);
 }
 
 /** Which of the per-surface module maps above still hold `surfaceId`. Test seam. */
@@ -1147,7 +1162,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     if (surfaceId) terminalCloseCancellations.set(surfaceId, cancelClosed);
     const isCurrent = () => !disposed && !preparation.signal.aborted && xtermRef.current === terminal
       && (!surfaceId || (surfaceTerminalRegistry.get(surfaceId) === terminal
-        && useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId))));
+        && useStore.getState().workspaces.some((ws) => !ws.asleep && treeHasSurface(ws.splitTree, surfaceId))));
 
     // Create and load addons
     const fitAddon = new FitAddon();
@@ -2028,7 +2043,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       abandoned: (created) => {
         // An in-flight create cannot be recalled. Kill only a genuinely new,
         // now-closed surface, never a PTY a replacement mount may have adopted.
-        const open = surfaceId && useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId));
+        const open = surfaceId && useStore.getState().workspaces.some((ws) => !ws.asleep && treeHasSurface(ws.splitTree, surfaceId));
         const replacement = surfaceId && surfaceTerminalRegistry.get(surfaceId);
         if (!created.reused && !open && (!replacement || replacement === terminal)) window.wmux.pty.kill(created.id);
       },

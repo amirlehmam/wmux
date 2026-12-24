@@ -69,12 +69,12 @@ import type {
 import { buildSurfaceDragPreview } from './components/SplitPane/surface-drag-preview';
 import WorkspaceDropZones from './components/SplitPane/WorkspaceDropZones';
 import { dockPanelInWorkspace } from './components/SplitPane/panel-docking';
-import { forgetClosedTerminal, surfaceTerminalRegistry, terminalHistoryCheckpoints } from './hooks/useTerminal';
+import { forgetClosedTerminal, forgetSleepingTerminal, surfaceTerminalRegistry, terminalHistoryCheckpoints } from './hooks/useTerminal';
 import { subscribeTerminalHistoryState } from './utils/terminal-history-state';
 import { onTerminalHistoryFailure, reportTerminalHistoryFailure, terminalHistoryWarningText } from './utils/terminal-history-feedback';
 import { forgetSurface as forgetPromptLog, hookEventSurface, recordAgentPrompt } from './utils/prompt-log';
 import { forgetAlternateScreen, RESET_TERMINAL_LEAVE_ALT_ACTION } from './utils/alt-screen-owner';
-import { SURFACE_CLOSED_EVENT } from './store/pty-teardown';
+import { SURFACE_ASLEEP_EVENT, SURFACE_CLOSED_EVENT } from './store/pty-teardown';
 import { installRemoteRendererHandler } from './utils/remote-snapshot';
 import { formatRemoteNotice } from './utils/remote-notice';
 import { SESSION_SAVE_NOW_EVENT } from './utils/session-save-now';
@@ -1049,6 +1049,9 @@ export default function App() {
         const ws = state.workspaces.find((w) => w.id === workspaceId);
         if (!ws) return;
 
+        // Its shell already runs in main; only an awake workspace shows it (#504).
+        state.wakeWorkspace(workspaceId);
+
         if (tryReplaceTabSpawn(event, ws, setAgentMeta)) return;
 
         const addSurfaceToLeaf = (node: SplitNode): SplitNode => {
@@ -1139,6 +1142,29 @@ export default function App() {
     };
     document.addEventListener(SURFACE_CLOSED_EVENT, handler);
     return () => document.removeEventListener(SURFACE_CLOSED_EVENT, handler);
+  }, []);
+
+  // A surface whose workspace went to sleep (#504) is still open: only what
+  // described its stopped process goes.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const surfaceId = (e as CustomEvent).detail?.surfaceId;
+      if (typeof surfaceId !== 'string' || !surfaceId) return;
+      forgetSleepingTerminal(surfaceId);
+      forgetAlternateScreen(surfaceId);
+      forgetProgressTurn(surfaceId);
+      forgetSurfaceShellState(surfaceId);
+      const drop = <V,>(prev: Record<string, V>): Record<string, V> => {
+        if (!(surfaceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[surfaceId];
+        return next;
+      };
+      setClaudeActivity(drop);
+      setHookActivity(drop);
+    };
+    document.addEventListener(SURFACE_ASLEEP_EVENT, handler);
+    return () => document.removeEventListener(SURFACE_ASLEEP_EVENT, handler);
   }, []);
 
   // Listen for Claude Code hook events — tie to active workspace
@@ -1329,6 +1355,7 @@ export default function App() {
             explorerWidth: ws.explorerWidth,
             explorerExpanded: ws.explorerExpanded,
             explorerShowHidden: ws.explorerShowHidden,
+            asleep: ws.asleep,
             worktree: ws.worktree,
           })),
         }],
@@ -1355,10 +1382,16 @@ export default function App() {
 
   // Auto-focus first pane whenever the active workspace changes or gains its first pane
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? null;
+  // Selected while main was still stopping its shells (#504): it fell asleep
+  // under the user, so start it again.
+  const activeAsleep = !!activeWorkspace?.asleep;
+  useEffect(() => {
+    if (activeAsleep && activeWorkspaceId) useStore.getState().wakeWorkspace(activeWorkspaceId);
+  }, [activeAsleep, activeWorkspaceId]);
   const dictationLeaf = activeWorkspace && focusedPaneId ? findLeaf(activeWorkspace.splitTree, focusedPaneId) : undefined;
   const dictationSurface = dictationLeaf?.surfaces[dictationLeaf.activeSurfaceIndex];
   const sideBrowserVisible = !!activeWorkspace?.browserOpen && !activeWorkspace.browserPanelDocked;
-  const openBrowserWorkspaces = workspaces.filter((ws) => ws.browserOpen && !ws.browserPanelDocked);
+  const openBrowserWorkspaces = workspaces.filter((ws) => !ws.asleep && ws.browserOpen && !ws.browserPanelDocked);
   const toggleSideBrowser = () => {
     if (!activeWorkspace) return;
     updateWorkspaceMetadata(activeWorkspace.id, {
@@ -1546,6 +1579,7 @@ export default function App() {
         explorerWidth: ws.explorerWidth,
         explorerExpanded: ws.explorerExpanded,
         explorerShowHidden: ws.explorerShowHidden,
+        asleep: ws.asleep,
         // The worktree binding survives a named save like every other field
         // (#366): dropping it turned a live checkout into an anonymous folder.
         worktree: ws.worktree,
@@ -1963,7 +1997,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Middle: terminals — ALL workspaces stay mounted, only active is visible */}
+        {/* Middle: terminals — every AWAKE workspace stays mounted, only active is visible */}
         {/* This keeps PTYs alive when switching sessions (Claude Code etc. keep running) */}
         <div className="workspace-stage" style={{ flex: 1, overflow: 'hidden', position: 'relative', minWidth: TERMINAL_MIN_WIDTH }}>
           {customBgActive && (
@@ -1978,7 +2012,7 @@ export default function App() {
               }}
             />
           )}
-          {workspaces.map((ws) => (
+          {workspaces.filter((ws) => !ws.asleep).map((ws) => (
             <div
               key={ws.id}
               data-workspace-id={ws.id}

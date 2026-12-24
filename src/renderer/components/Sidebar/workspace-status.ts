@@ -14,6 +14,8 @@ import type { TranslationKey } from '../../i18n';
 export type T = (key: TranslationKey, fallback?: string) => string;
 
 export interface StatusTextInputs {
+  /** Nothing of this workspace runs (#504), so it outranks every other signal. */
+  asleep?: boolean;
   statusOverride?: 'running' | 'idle';
   /**
    * This workspace's slice of the agent roster (declared state AND screen
@@ -119,6 +121,8 @@ function multiSessionText(s: StatusTextInputs, agent: MergedAgentSignals, t: T):
 
 /** Priorities 0–2: Claude-derived signals. Null → fall through to shell state. */
 export function claudeStatusText(s: StatusTextInputs, t: T): string | null {
+  if (s.asleep) return t('workspaceRow.asleep', 'Asleep');
+
   // Priority 0: user pinned the status by hand (issue #81) — detection
   // heuristics can misread tools that keep the shell "running" while idle.
   if (s.statusOverride) {
@@ -190,6 +194,7 @@ export function claudeStatusText(s: StatusTextInputs, t: T): string | null {
  * colour. Any priority added to one belongs in the other.
  */
 export function statusClassFor(s: StatusTextInputs): string {
+  if (s.asleep) return 'workspace-row__status--idle';
   if (s.statusOverride) {
     return s.statusOverride === 'running'
       ? 'workspace-row__status--running'
@@ -250,6 +255,7 @@ export function resolveStatusText(s: StatusTextInputs, t: T): string {
  * least sits against the chains it is supposed to mirror.
  */
 export function stateDotClassFor(s: StatusTextInputs, isClaudeActive: boolean): string {
+  if (s.asleep) return ''; // the unlit dot, never the green one
   if (s.statusOverride) return `workspace-row__state-dot--${s.statusOverride}`;
   const agent = mergedAgentSignals(s);
   if (agent.blocked > 0) return 'workspace-row__state-dot--blocked';

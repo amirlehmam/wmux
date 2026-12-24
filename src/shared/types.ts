@@ -650,6 +650,12 @@ export interface WorkspaceInfo {
    * repo where it is noise along with it.
    */
   explorerShowHidden?: boolean;
+  /**
+   * The workspace is in the sidebar but nothing of it is running (#504): no
+   * shells, no emulators, no pages. Selecting it wakes it. Never true for the
+   * active workspace. Persisted, so it stays asleep across a restart.
+   */
+  asleep?: boolean;
 }
 
 // Surface
@@ -795,6 +801,7 @@ export interface SavedSession {
     explorerWidth?: number;
     explorerExpanded?: Record<string, string[]>;
     explorerShowHidden?: boolean;
+    asleep?: boolean;
     pinned?: boolean;
   }>;
   sidebarWidth: number;
@@ -850,6 +857,8 @@ export const IPC_CHANNELS = {
   PTY_RESIZE: 'pty:resize',
   PTY_CLEAR: 'pty:clear',
   PTY_KILL: 'pty:kill',
+  // Renderer → main: stop a workspace's shells, get its tree back with the conversations to resume (#504).
+  PTY_SLEEP: 'pty:sleep',
   PTY_HAS: 'pty:has',
   PTY_DATA: 'pty:data',
   PTY_EXIT: 'pty:exit',

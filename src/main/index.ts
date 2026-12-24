@@ -1457,6 +1457,9 @@ type SavedWindow = SessionData['windows'][number];
 function stampWindowAgentSessions(state: SavedWindow | undefined): void {
   if (!state?.workspaces) return;
   for (const ws of state.workspaces) {
+    // Its ids were baked in when it went to sleep (#504), and nothing it could
+    // report since then is newer.
+    if (ws.asleep) continue;
     ws.splitTree = stampAgentSessionIds(ws.splitTree);
   }
 }

@@ -353,6 +353,7 @@ export default function WorkspaceRow({
   // chains that must agree, and they drifted apart once already — sharing the
   // inputs at least guarantees they are arguing about the same facts.
   const statusInputs = useMemo<StatusTextInputs>(() => ({
+    asleep: workspace.asleep,
     statusOverride: workspace.statusOverride,
     agentCounts,
     runningAgentCount,
@@ -364,7 +365,7 @@ export default function WorkspaceRow({
     currentToolLabel,
     shellState: workspace.shellState,
     notificationText: details.notificationMessage ? workspace.notificationText : undefined,
-  }), [workspace.statusOverride, agentCounts, runningAgentCount, wsAgents, sessions, workingSessions, blockedSessions, currentToolLabel, workspace.shellState, workspace.notificationText, details.notificationMessage]);
+  }), [workspace.asleep, workspace.statusOverride, agentCounts, runningAgentCount, wsAgents, sessions, workingSessions, blockedSessions, currentToolLabel, workspace.shellState, workspace.notificationText, details.notificationMessage]);
 
   // ── Status text: manual override > tool activity > shell state > default ──
   const statusText = useMemo(() => resolveStatusText(statusInputs, t), [statusInputs, t]);
@@ -445,6 +446,7 @@ export default function WorkspaceRow({
       className={[
         'workspace-row',
         isActive ? 'workspace-row--active' : '',
+        workspace.asleep ? 'workspace-row--asleep' : '',
         // Selection treatment now honours the shipped preference. `leftRail`
         // (the default) is a rail + inset ring over an elevated tint;
         // `solidFill` restores the pre-0.35 opaque block for anyone who wants it.
@@ -529,7 +531,7 @@ export default function WorkspaceRow({
 
       {/* Per-Claude-session sub-lines — one per pane running Claude Code,
           shown as soon as the workspace hosts 2+ sessions (click → focus pane) */}
-      {(sessions.length >= 2 || blockedSessions > 0) && (
+      {!workspace.asleep && (sessions.length >= 2 || blockedSessions > 0) && (
         <div className="workspace-row__agents workspace-row__sessions">
           {sessions.map((s, i) => (
             <React.Fragment key={s.surfaceId}>
@@ -593,7 +595,7 @@ export default function WorkspaceRow({
       )}
 
       {/* Agent sub-lines — only while agents run (+10s linger with ✓) */}
-      {wsAgents.lines.length > 0 && (
+      {!workspace.asleep && wsAgents.lines.length > 0 && (
         <div className="workspace-row__agents">
           {wsAgents.lines.map((agent, i) => (
             <div

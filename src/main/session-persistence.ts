@@ -58,6 +58,7 @@ export interface SessionData {
       explorerWidth?: number;
       explorerExpanded?: Record<string, string[]>;
       explorerShowHidden?: boolean;
+      asleep?: boolean; // #504
       // Which wmux-created worktree this workspace is (#366). Carried through
       // EVERY copy — auto-session, the version-change Auto-backup, named
       // sessions, snapshots — because a restore that drops it turns a live
@@ -184,6 +185,7 @@ export function backupAutoSession(previousVersion: string): AutoSessionBackup | 
         explorerWidth: w.explorerWidth,
         explorerExpanded: w.explorerExpanded,
         explorerShowHidden: w.explorerShowHidden,
+        asleep: w.asleep,
         worktree: w.worktree,
       })),
       sidebarWidth: windows[0]?.sidebarWidth ?? 260,
@@ -506,6 +508,7 @@ export function writeSessionSnapshot(data: SessionData, at: number = Date.now())
         explorerWidth: w.explorerWidth,
         explorerExpanded: w.explorerExpanded,
         explorerShowHidden: w.explorerShowHidden,
+        asleep: w.asleep,
         worktree: w.worktree,
       })),
       sidebarWidth: windows[0]?.sidebarWidth ?? 260,

@@ -35,6 +35,30 @@ import { beginAgentBrowserHandoff, clearAgentBrowserHandoff, closeAgentBrowserHa
  */
 export const SURFACE_CLOSED_EVENT = 'wmux:surface-closed';
 
+/**
+ * Announced for every surface of a workspace that goes to sleep (#504). The
+ * surface is still open, so its title and prompts stay; whatever describes the
+ * process that just stopped has to go.
+ */
+export const SURFACE_ASLEEP_EVENT = 'wmux:surface-asleep';
+
+/** Stop every shell in `tree`; resolves to the tree with the conversations to resume. */
+export async function stopTreeForSleep(tree: SplitNode): Promise<SplitNode> {
+  const sleep = (globalThis as { window?: { wmux?: { pty?: { sleep?: (tree: SplitNode) => Promise<SplitNode> } } } })
+    .window?.wmux?.pty?.sleep;
+  return sleep ? sleep(tree) : tree;
+}
+
+export function announceTreeAsleep(tree: SplitNode): void {
+  const surfaces = new Map<string, SurfaceRef>();
+  collectSurfaces(tree, surfaces);
+  for (const surfaceId of surfaces.keys()) {
+    (globalThis as { document?: Document }).document?.dispatchEvent(
+      new CustomEvent(SURFACE_ASLEEP_EVENT, { detail: { surfaceId } }),
+    );
+  }
+}
+
 /** Kill the PTY backing a single terminal surface. Idempotent — the main-process
  *  `PtyManager.kill` no-ops on an unknown/already-dead id, so double-calls (e.g.
  *  a legacy UI kill + the store kill) are harmless. */

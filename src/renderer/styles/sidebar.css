@@ -656,6 +656,12 @@
   transform: scale(1.1);
 }
 
+/* Asleep (#504): present, but nothing in it runs. */
+.workspace-row--asleep .workspace-row__title,
+.workspace-row--asleep .workspace-row__context {
+  opacity: 0.6;
+}
+
 .workspace-row__state-dot {
   width: 6px;
   height: 6px;

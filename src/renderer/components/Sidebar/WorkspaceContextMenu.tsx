@@ -17,6 +17,8 @@ interface WorkspaceContextMenuProps {
   onSaveAsLayout: (id: WorkspaceId) => void;
   onSetColor: (id: WorkspaceId, color: string | null) => void;
   onSetStatusOverride: (id: WorkspaceId, override: 'running' | 'idle' | null) => void;
+  /** Sleep or wake (#504); absent when this workspace cannot sleep. */
+  onToggleSleep?: (id: WorkspaceId) => void;
   onMoveUp: (id: WorkspaceId) => void;
   onMoveDown: (id: WorkspaceId) => void;
   onMoveToTop: (id: WorkspaceId) => void;
@@ -56,6 +58,7 @@ export default function WorkspaceContextMenu({
   onSaveAsLayout,
   onSetColor,
   onSetStatusOverride,
+  onToggleSleep,
   onMoveUp,
   onMoveDown,
   onMoveToTop,
@@ -254,6 +257,12 @@ export default function WorkspaceContextMenu({
       {item(t('ctx.moveTop'), () => onMoveToTop(workspaceId))}
 
       <div className="ctx-menu__separator" />
+
+      {/* Sleep / wake (#504) */}
+      {onToggleSleep && item(
+        workspace.asleep ? t('ctx.wake', 'Wake up') : t('ctx.sleep', 'Sleep (stops its processes)'),
+        () => onToggleSleep(workspaceId),
+      )}
 
       {/* Close */}
       {item(t('ctx.close'), () => onCloseWorkspace(workspaceId), true)}

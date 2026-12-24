@@ -14,6 +14,7 @@ import { DropEdge, edgeForListPointer, edgeForPointer, reorderByDrop } from './r
 import { keepPaneFocus } from './keep-pane-focus';
 import ErrorBoundary from '../ErrorBoundary';
 import { useStore } from '../../store';
+import { canSleepWorkspace } from '../../store/workspace-slice';
 import { sidebarTextScale } from '../../store/settings-slice';
 import { useT } from '../../i18n';
 import { getStoredWorkspaceLabel } from '../SplitPane/use-osc-title';
@@ -257,6 +258,14 @@ export default function Sidebar({
     [onUpdateMetadata],
   );
 
+  // ── Sleep / wake from context menu (#504) ────────────────────────────────
+  const handleToggleSleep = useCallback((id: WorkspaceId) => {
+    const { workspaces: current, sleepWorkspace, wakeWorkspace } = useStore.getState();
+    if (current.find((w) => w.id === id)?.asleep) wakeWorkspace(id);
+    else void sleepWorkspace(id);
+  }, []);
+  const contextWorkspace = contextMenu && workspaces.find((w) => w.id === contextMenu.workspaceId);
+
   // ── Move helpers ─────────────────────────────────────────────────────────
   const handleMoveUp = useCallback(
     (id: WorkspaceId) => {
@@ -426,6 +435,8 @@ export default function Sidebar({
           onSaveAsLayout={handleSaveAsLayout}
           onSetColor={handleSetColor}
           onSetStatusOverride={handleSetStatusOverride}
+          onToggleSleep={contextWorkspace?.asleep || canSleepWorkspace(workspaces, activeWorkspaceId, contextMenu.workspaceId)
+            ? handleToggleSleep : undefined}
           onMoveUp={handleMoveUp}
           onMoveDown={handleMoveDown}
           onMoveToTop={handleMoveToTop}
