@@ -1,5 +1,5 @@
 {
-    "version": "2.75.2",
+    "version": "2.76.0",
     "description": "Terminal multiplexer for AI coding agents on Windows, with a browser panel beside the terminals.",
     "homepage": "https://wmux.org",
     "license": "MIT",
@@ -9,8 +9,8 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/amirlehmam/wmux/releases/download/v2.75.2/wmux-2.75.2-win-x64.zip",
-            "hash": "0610f8e51754fee383693f4119dc8d59713cd149f1b953c3b69601c8e622dbe7"
+            "url": "https://github.com/amirlehmam/wmux/releases/download/v2.76.0/wmux-2.76.0-win-x64.zip",
+            "hash": "66eedc763e985a75e5b54cf927875dfaf9c457b222a53f7bc20bb16739fc59b6"
         }
     },
     "shortcuts": [
