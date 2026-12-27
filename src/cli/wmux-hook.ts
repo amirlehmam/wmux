@@ -15,6 +15,8 @@
  *   - PreToolUse             → extracts `tool_name` (registered matcher-less)
  *   - UserPromptSubmit       → extracts `prompt` (the prompt log, issue #207)
  * WMUX_SURFACE_ID (set by wmux in each pane's shell) ties the event to its pane.
+ * A hook inherits CLAUDE_CONFIG_DIR from the Claude process that runs it
+ * (checked on Claude Code 2.1.358).
  */
 import fs from 'fs';
 import net from 'net';
@@ -627,6 +629,10 @@ function hookParams(fields: HookPayloadFields): Record<string, string | number> 
     provider: isQwen ? 'qwen' : '',
     // Whose disk that session's transcript is on (#428). Absent means Windows.
     host: isWslHost ? 'wsl' : '',
+    // Where Claude keeps that transcript; absent means ~/.claude. Claude's own
+    // only, and only a path on this machine: a WSL or bridged session's is not.
+    configDir: isQwen || process.env.GROK_HOOK_EVENT || isWslHost || remote
+      ? '' : (process.env.CLAUDE_CONFIG_DIR ?? ''),
   };
   for (const [key, value] of Object.entries(optional)) {
     if (value) params[key] = value;

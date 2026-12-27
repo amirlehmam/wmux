@@ -21,6 +21,8 @@ export interface TerminalPaneProps {
   env?: Record<string, string>;
   /** Claude Code session to resume on a restored pane (issue #186). */
   claudeSessionId?: string;
+  /** `CLAUDE_CONFIG_DIR` of that session. */
+  claudeConfigDir?: string;
   /** Exact Codex conversation to resume, independently of Claude. */
   codexSessionId?: string;
   /** OpenCode session to resume on a restored pane (#290). */
@@ -55,6 +57,7 @@ export default function TerminalPane({
   startupCommands,
   env,
   claudeSessionId,
+  claudeConfigDir,
   codexSessionId,
   opencodeSessionId,
   agySessionId,
@@ -69,7 +72,7 @@ export default function TerminalPane({
   attachGeneration,
   fontZoom,
 }: TerminalPaneProps) {
-  const { terminalRef, searchAddonRef, xtermRef } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env, claudeSessionId, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile });
+  const { terminalRef, searchAddonRef, xtermRef } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env, claudeSessionId, claudeConfigDir, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile });
 
   const [_lastQuery, setLastQuery] = useState('');
 

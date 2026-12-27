@@ -75,7 +75,7 @@ import { getAwakeManager, bindAwakeToAgentStates } from './awake-manager';
 import { applyLockToWindow, getAppLock, LOCKED_PIPE_MESSAGE, refusedWhileLocked } from './app-lock';
 import {
   pruneDeadClaudeSessions,
-  listKnownTranscriptIds,
+  createTranscriptIndex,
 } from './claude-resume';
 import { pruneDeadQwenSessions, listKnownQwenSessionIds } from './qwen-resume';
 import { pruneDeadOmpSessions } from './omp-resume';
@@ -1431,6 +1431,7 @@ function handleHookEvent(params: any): void {
       // A WSL pane's Claude keeps its transcript in the distro (#428), where the
       // startup prune cannot look; the mark exempts it from that prune.
       host: params.host === 'wsl' ? 'wsl' : undefined,
+      configDir: params.configDir,
     });
   }
 
@@ -1468,20 +1469,15 @@ function stampWindowAgentSessions(state: SavedWindow | undefined): void {
  * Drop ids whose transcript Claude no longer has, before restore turns them
  * into `claude --resume` on a command line.
  *
- * The transcript index is read ONCE for the whole restore rather than per
- * surface: `~/.claude/projects` is one directory per project and the scan is
- * cheap, but doing it inside the walk would re-list every project directory for
- * every pane, and `create()` is already on the synchronous startup path that
- * #176 was about.
+ * One index for the whole restore, so each config dir is read once.
  */
 function pruneRestoredClaudeSessions(windows: SavedWindow[]): void {
   if (windows.length === 0) return;
-  const known = listKnownTranscriptIds();
-  if (!known) return; // Claude not installed / unreadable — keep everything.
+  const knownFor = createTranscriptIndex();
   let dropped = 0;
   for (const state of windows) {
     for (const ws of state.workspaces ?? []) {
-      const result = pruneDeadClaudeSessions(ws.splitTree, known);
+      const result = pruneDeadClaudeSessions(ws.splitTree, knownFor);
       ws.splitTree = result.tree;
       dropped += result.dropped;
     }

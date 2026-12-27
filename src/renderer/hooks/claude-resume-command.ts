@@ -36,6 +36,44 @@ function isValidPiHandle(id: unknown): id is string {
 }
 
 /**
+ * The env that points `claude --resume` at the profile its session ran under, or
+ * `{}` for the default one.
+ *
+ * Mirrors the shape checks of normalizeClaudeConfigDir in
+ * src/main/claude-resume.ts, re-checked because session.json is editable. Only
+ * main knows the home directory, so it alone strips the default `~/.claude`.
+ */
+export function claudeResumeEnv(configDir: unknown): Record<string, string> {
+  if (typeof configDir !== 'string') return {};
+  const dir = configDir.trim();
+  if (dir.length < 1 || dir.length > 1024) return {};
+  // `${` would be expanded as `${env:NAME}` on its way into the PTY env.
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  if (/[\u0000-\u001f\u007f"]/.test(dir) || dir.includes('${')) return {};
+  if (!/^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/.test(dir)) return {};
+  if (/^[\\/]{2}[?.][\\/]/.test(dir)) return {};
+  if (dir.split(/[\\/]/).includes('..')) return {};
+  return { CLAUDE_CONFIG_DIR: dir };
+}
+
+/**
+ * The env of a PTY about to be created. `spawnCommands` is what
+ * {@link withClaudeResume} returned for `base`: a different reference means a
+ * resume was added, and every other provider's branch refuses a surface that
+ * has a `claudeSessionId`, so with one set the resume added was Claude's.
+ */
+export function resumeSpawnEnv(opts: {
+  base: string[] | undefined;
+  spawnCommands: string[] | undefined;
+  env: Record<string, string>;
+  claudeSessionId: string | undefined;
+  claudeConfigDir: string | undefined;
+}): Record<string, string> {
+  if (opts.spawnCommands === opts.base || !opts.claudeSessionId) return opts.env;
+  return { ...opts.env, ...claudeResumeEnv(opts.claudeConfigDir) };
+}
+
+/**
  * Surfaces that have already spent their stored resume in this run.
  *
  * Module-level, not a hook ref: the guard has to outlive the component. A pane

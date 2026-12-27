@@ -156,3 +156,37 @@ describe('a Claude session reported from a WSL pane', () => {
     expect(call.slice(0, call.indexOf('});'))).toContain("host: params.host === 'wsl' ? 'wsl' : undefined");
   });
 });
+
+describe('a Claude session reported with a config dir', () => {
+  const DIR = 'D:\\profiles\\claude-personal';
+
+  it('is saved with the id, kept in silence and through a PTY exit', () => {
+    reportAgentSession(SA, { sessionId: A, configDir: DIR });
+    const saved = stampAgentSessionIds(leaf([terminal(SA)]));
+    expect(saved.surfaces[0]).toEqual(terminal(SA, { claudeSessionId: A, claudeConfigDir: DIR }));
+    clearAgentState(SA);
+    expect(stampAgentSessionIds(leaf([terminal(SA)])).surfaces[0].claudeConfigDir).toBe(DIR);
+    resetAgentState();
+    expect(stampAgentSessionIds(saved)).toBe(saved);
+  });
+
+  it('loses the dir when a later report carries none', () => {
+    reportAgentSession(SA, { sessionId: A, configDir: DIR });
+    const saved = stampAgentSessionIds(leaf([terminal(SA)]));
+    reportAgentSession(SA, { sessionId: A });
+    expect(stampAgentSessionIds(saved).surfaces[0]).toEqual(terminal(SA, { claudeSessionId: A }));
+  });
+
+  it('drops id and dir together when the user exits Claude', () => {
+    reportAgentSession(SA, { sessionId: A, configDir: DIR });
+    const saved = stampAgentSessionIds(leaf([terminal(SA)]));
+    releaseAgent(SA);
+    expect(stampAgentSessionIds(saved).surfaces[0]).toEqual(terminal(SA));
+  });
+
+  it('writes exactly the old shape without one', () => {
+    reportAgentSession(SA, { sessionId: A });
+    expect(JSON.stringify(stampAgentSessionIds(leaf([terminal(SA)])).surfaces[0]))
+      .toBe(JSON.stringify(terminal(SA, { claudeSessionId: A })));
+  });
+});

@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
+import nodeFs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -9,7 +10,10 @@ import {
   buildResumeCommand,
   stampClaudeSessionIds,
   listKnownTranscriptIds,
+  listKnownTranscriptIdsIn,
+  createTranscriptIndex,
   pruneDeadClaudeSessions,
+  normalizeClaudeConfigDir,
 } from '../../src/main/claude-resume';
 
 const ID_A = '11111111-2222-3333-4444-555555555555';
@@ -67,6 +71,64 @@ describe('isValidClaudeSessionId', () => {
     // An unanchored pattern would match the good-looking middle of a bad value.
     expect(CLAUDE_SESSION_ID_RE.source.startsWith('^')).toBe(true);
     expect(CLAUDE_SESSION_ID_RE.source.endsWith('$')).toBe(true);
+  });
+});
+
+describe('normalizeClaudeConfigDir', () => {
+  const HOME = 'C:\\Users\\dev';
+  const normalize = (raw: unknown) => normalizeClaudeConfigDir(raw, HOME);
+
+  it('accepts a drive path and a UNC path', () => {
+    expect(normalize('C:\\Users\\dev\\.claude-work')).toBe('C:\\Users\\dev\\.claude-work');
+    expect(normalize('\\\\server\\share\\claude')).toBe('\\\\server\\share\\claude');
+  });
+
+  it('normalises separators, spaces around and a trailing slash', () => {
+    expect(normalize('  D:/profiles/work/ ')).toBe('D:\\profiles\\work');
+    expect(normalize('\\\\server\\share\\')).toBe('\\\\server\\share');
+    expect(normalize('D:\\')).toBe('D:\\');
+  });
+
+  it('reads the default dir as "no dir", in any letter case', () => {
+    for (const raw of ['C:\\Users\\dev\\.claude', 'c:\\users\\DEV\\.Claude\\', 'C:/Users/dev/.claude']) {
+      expect(normalize(raw), raw).toBeUndefined();
+    }
+  });
+
+  it('rejects everything that is not a plain absolute directory', () => {
+    for (const bad of [
+      '.claude-work',
+      '~\\.claude-work',
+      'C:claude',
+      '\\claude',
+      '/home/dev/.claude-work',
+      '\\\\server',
+      'C:\\profiles\\..\\work',
+      'C:\\profiles\\wo\nrk',
+      'C:\\profiles\\wo\u007frk',
+      'C:\\profiles\\"work"',
+      'C:\\profiles\\${env:SECRET}',
+      '',
+      '   ',
+      `C:\\${'a'.repeat(1022)}`,
+    ]) {
+      expect(normalize(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(normalize(`C:\\${'a'.repeat(1021)}`)).toHaveLength(1024);
+  });
+
+  it('rejects the \\\\?\\ device namespace', () => {
+    expect(normalize('\\\\?\\C:\\profiles\\work')).toBeUndefined();
+  });
+
+  it('rejects the \\\\.\\ device namespace', () => {
+    expect(normalize('\\\\.\\pipe\\x')).toBeUndefined();
+  });
+
+  it('rejects non-strings', () => {
+    for (const bad of [undefined, null, 42, {}, ['C:\\work']]) {
+      expect(normalize(bad)).toBeUndefined();
+    }
   });
 });
 
@@ -270,5 +332,156 @@ describe('stampClaudeSessionIds with a host (#428)', () => {
   it('returns the same tree when id and host are unchanged', () => {
     const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
     expect(stampClaudeSessionIds(tree, () => ID_A, wsl)).toBe(tree);
+  });
+});
+
+// The dirs are real ones, and the validator only accepts Windows paths.
+describe.runIf(process.platform === 'win32')('the startup prune per config dir', () => {
+  let home: string;
+  let work: string;
+
+  const transcript = (configDir: string, id: string) => {
+    const project = path.join(configDir, 'projects', 'proj');
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, `${id}.jsonl`), '');
+  };
+  const surface = (id: string, extra: Record<string, unknown> = {}) =>
+    leaf([terminal('surf-1', { claudeSessionId: id, ...extra })]);
+  const prune = (tree: unknown) => pruneDeadClaudeSessions(tree, createTranscriptIndex(home));
+
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-claude-'));
+    work = path.join(home, '.claude-work');
+    transcript(path.join(home, '.claude'), ID_A);
+    transcript(work, ID_B);
+  });
+  afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  it('lists the ids of the given config dir only', () => {
+    expect([...listKnownTranscriptIdsIn(work)!]).toEqual([ID_B]);
+  });
+
+  it('keeps an id found only in its own config dir', () => {
+    const tree = surface(ID_B, { claudeConfigDir: work });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('drops an id and its dir when neither root has the transcript', () => {
+    const missing = 'ffffffff-0000-0000-0000-000000000000';
+    const { tree, dropped } = prune(surface(missing, { claudeConfigDir: work }));
+    expect(tree).toEqual(leaf([terminal('surf-1')]));
+    expect(dropped).toBe(1);
+  });
+
+  it('does not look in the default dir for a session of another one', () => {
+    expect(prune(surface(ID_A, { claudeConfigDir: work })).dropped).toBe(1);
+  });
+
+  it('keeps the id when its config dir cannot be read', () => {
+    const tree = surface(ID_B, { claudeConfigDir: path.join(home, 'gone') });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('judges a surface without a dir by ~/.claude, as before', () => {
+    expect(prune(surface(ID_A)).dropped).toBe(0);
+    expect(prune(surface(ID_B)).dropped).toBe(1);
+  });
+
+  it('still keeps a WSL id it cannot find', () => {
+    const tree = surface(ID_B, { claudeSessionHost: 'wsl' });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('uses the default dir for an edited, invalid one', () => {
+    const claudeConfigDir = `${work}\\..\\.claude-work`;
+    expect(prune(surface(ID_A, { claudeConfigDir })).dropped).toBe(0);
+    expect(prune(surface(ID_B, { claudeConfigDir })).dropped).toBe(1);
+  });
+
+  it('keeps the id of a UNC config dir without reading it', () => {
+    const spy = vi.spyOn(nodeFs, 'readdirSync');
+    try {
+      const tree = surface(ID_A, { claudeConfigDir: '\\\\server\\share\\claude' });
+      expect(prune(tree)).toEqual({ tree, dropped: 0 });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reads each config dir once, whatever its letter case', () => {
+    const spy = vi.spyOn(nodeFs, 'readdirSync');
+    try {
+      const knownFor = createTranscriptIndex(home);
+      knownFor(work);
+      knownFor(work.toUpperCase());
+      knownFor(undefined);
+      knownFor(undefined);
+      const roots = spy.mock.calls
+        .map(([dir]) => String(dir).toLowerCase())
+        .filter((dir) => dir.endsWith('projects'));
+      expect(roots).toEqual(
+        [work, path.join(home, '.claude')].map((dir) => path.join(dir, 'projects').toLowerCase()),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('stampClaudeSessionIds with a config dir', () => {
+  const DIR = 'C:\\Users\\dev\\.claude-personal';
+  const none = () => undefined;
+  const dir = () => DIR;
+  const wsl = () => 'wsl';
+  const stamped = (extra = {}) => leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeConfigDir: DIR, ...extra })]);
+
+  it('sets the dir with the id', () => {
+    const out = stampClaudeSessionIds(leaf([terminal('surf-1')]), () => ID_A, none, dir);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A, claudeConfigDir: DIR }));
+  });
+
+  it('adds it to a surface that already has the id', () => {
+    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A })]);
+    const out = stampClaudeSessionIds(tree, () => ID_A, none, dir);
+    expect((out as any).surfaces[0].claudeConfigDir).toBe(DIR);
+  });
+
+  it('clears it when the report carries none', () => {
+    const out = stampClaudeSessionIds(stamped(), () => ID_A);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A }));
+    expect((out as any).surfaces[0]).not.toHaveProperty('claudeConfigDir');
+  });
+
+  it('removes it with the id on release', () => {
+    const out = stampClaudeSessionIds(stamped(), () => null, none, dir);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1'));
+  });
+
+  it('removes a dir left without an id', () => {
+    const tree = leaf([terminal('surf-1', { claudeConfigDir: DIR })]);
+    const out = stampClaudeSessionIds(tree, () => null);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1'));
+  });
+
+  it('keeps it, and the tree, while the pane is silent', () => {
+    const tree = stamped();
+    expect(stampClaudeSessionIds(tree, () => undefined)).toBe(tree);
+  });
+
+  it('keeps the tree when nothing changed', () => {
+    const tree = stamped();
+    expect(stampClaudeSessionIds(tree, () => ID_A, none, dir)).toBe(tree);
+  });
+
+  it('treats the host and the dir independently', () => {
+    const both = stampClaudeSessionIds(leaf([terminal('surf-1')]), () => ID_A, wsl, dir) as any;
+    expect(both.surfaces[0]).toMatchObject({ claudeSessionHost: 'wsl', claudeConfigDir: DIR });
+    expect(stampClaudeSessionIds(both, () => ID_A, wsl, dir)).toBe(both);
+    expect(stampClaudeSessionIds(both, () => undefined)).toBe(both);
+    const released = stampClaudeSessionIds(both, () => null) as any;
+    expect(released.surfaces[0]).toEqual(terminal('surf-1'));
+    const hostOnly = stampClaudeSessionIds(both, () => ID_A, wsl) as any;
+    expect(hostOnly.surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' }));
   });
 });

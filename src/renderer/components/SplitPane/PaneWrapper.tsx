@@ -284,6 +284,7 @@ export default function PaneWrapper({
               startupCommands={surface.startupCommands}
               env={surface.env}
               claudeSessionId={surface.claudeSessionId}
+              claudeConfigDir={surface.claudeConfigDir}
               codexSessionId={surface.codexSessionId}
               opencodeSessionId={surface.opencodeSessionId}
               agySessionId={surface.agySessionId}

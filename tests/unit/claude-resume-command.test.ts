@@ -3,7 +3,11 @@ import {
   withClaudeResume,
   resetResumedSurfaces,
   hasResumed,
+  claudeResumeEnv,
+  forceResumeOnSpawn,
+  resumeSpawnEnv,
 } from '../../src/renderer/hooks/claude-resume-command';
+import { normalizeClaudeConfigDir } from '../../src/main/claude-resume';
 
 const ID = '11111111-2222-3333-4444-555555555555';
 
@@ -105,5 +109,83 @@ describe('withClaudeResume', () => {
     const path = 'C:/Users/test/session.jsonl';
     expect(call({ claudeSessionId: undefined, ompSessionId: path, ompEnabled: false })).toBeUndefined();
     expect(call({ claudeSessionId: undefined, ompSessionId: 'invalid-token', ompEnabled: true })).toBeUndefined();
+  });
+});
+
+describe('claudeResumeEnv', () => {
+  it.each(['C:\\Users\\dev\\.claude-personal', 'D:\\', '\\\\server\\share\\claude'])('sets the var for %s', (dir) => {
+    expect(claudeResumeEnv(dir)).toEqual({ CLAUDE_CONFIG_DIR: dir });
+  });
+
+  it.each([
+    undefined,
+    null,
+    42,
+    '',
+    '   ',
+    '.claude-personal',
+    '\\claude',
+    'D:claude',
+    '/home/dev/.claude',
+    '\\\\server',
+    'C:\\a\\..\\b',
+    'C:\\a"b',
+    'C:\\a\nb',
+    'C:\\a\u007fb',
+    'C:\\${env:SECRET}',
+    '\\\\?\\C:\\claude',
+    '//./pipe/claude',
+    `C:\\${'a'.repeat(1022)}`,
+  ])('sets nothing for %j', (dir) => {
+    expect(claudeResumeEnv(dir)).toEqual({});
+  });
+
+  it.each([
+    'D:\\',
+    'C:/Users/dev/.claude-personal/',
+    '\\\\server\\share\\claude\\',
+    '\\\\server\\share',
+  ])('accepts what main makes of %s unchanged', (raw) => {
+    const dir = normalizeClaudeConfigDir(raw, 'C:\\Users\\dev');
+    expect(dir).toBeDefined();
+    expect(claudeResumeEnv(dir)).toEqual({ CLAUDE_CONFIG_DIR: dir });
+  });
+});
+
+describe('resumeSpawnEnv', () => {
+  beforeEach(resetResumedSurfaces);
+
+  const dir = 'C:\\Users\\dev\\.claude-personal';
+  const env = { FOO: 'bar' };
+  const spawn = (over: Partial<Parameters<typeof withClaudeResume>[0]> = {}, claudeConfigDir: string | undefined = dir) => {
+    const base = ['nvm use'];
+    const spawnCommands = call({ base, ...over });
+    const claudeSessionId = 'claudeSessionId' in over ? over.claudeSessionId : ID;
+    return resumeSpawnEnv({ base, spawnCommands, env, claudeSessionId, claudeConfigDir });
+  };
+
+  it('adds the config dir when a Claude resume was added, without touching the input', () => {
+    expect(spawn()).toEqual({ FOO: 'bar', CLAUDE_CONFIG_DIR: dir });
+    expect(env).toEqual({ FOO: 'bar' });
+  });
+
+  // Ctrl+Shift+T: the pref is off and the reopen forces the resume.
+  it('adds it for a forced resume too', () => {
+    forceResumeOnSpawn('surf-1');
+    expect(spawn({ enabled: false })).toEqual({ FOO: 'bar', CLAUDE_CONFIG_DIR: dir });
+  });
+
+  it('leaves the env alone when no resume was added', () => {
+    expect(spawn({ enabled: false })).toBe(env);
+    spawn();
+    expect(spawn()).toBe(env);
+  });
+
+  it('leaves the env alone for another provider\'s resume', () => {
+    expect(spawn({ claudeSessionId: undefined, codexSessionId: ID, codexEnabled: true })).toBe(env);
+  });
+
+  it('adds nothing for an edited, invalid dir', () => {
+    expect(spawn({}, '..\\elsewhere')).toEqual({ FOO: 'bar' });
   });
 });

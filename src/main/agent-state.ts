@@ -29,7 +29,7 @@
 
 import { BrowserWindow } from 'electron';
 import { IPC_CHANNELS, SurfaceId } from '../shared/types';
-import { isValidClaudeSessionId } from './claude-resume';
+import { isValidClaudeSessionId, normalizeClaudeConfigDir } from './claude-resume';
 import { isValidCodexSessionId } from './codex-resume';
 import { isValidOpencodeSessionId } from './opencode-resume';
 import { isValidAgyConversationId } from './agy-resume';
@@ -110,6 +110,13 @@ export interface AgentStateRecord {
    * Claude running inside a WSL pane (#428), whose transcript is in the distro.
    */
   sessionHost?: AgentSessionHost;
+  /**
+   * The `CLAUDE_CONFIG_DIR` the Claude session ran under, absent for the default.
+   * Every session report sets or clears it, so a report without one (an older
+   * hook, `pane.report_agent_session`) clears it, as with `sessionHost`. It also
+   * goes out over the pipe in `pane.agent_state`, only when present.
+   */
+  sessionConfigDir?: string;
   /** Session capture alone says nothing about the agent's activity. */
   sessionOnly?: boolean;
   metadata: AgentMetadata;
@@ -209,8 +216,14 @@ const MAX_TRACKED_SURFACES = 256;
  * process. The handle stays, so the next restore reopens the conversation
  * instead of a bare shell in every tab that was working.
  */
-const orphanedSessions = new Map<SurfaceId, { provider: AgentSessionProvider; sessionId: string; host?: AgentSessionHost }>();
-export function orphanedSession(surfaceId: SurfaceId): { provider: AgentSessionProvider; sessionId: string; host?: AgentSessionHost } | undefined {
+interface OrphanedSession {
+  provider: AgentSessionProvider;
+  sessionId: string;
+  host?: AgentSessionHost;
+  configDir?: string;
+}
+const orphanedSessions = new Map<SurfaceId, OrphanedSession>();
+export function orphanedSession(surfaceId: SurfaceId): OrphanedSession | undefined {
   return orphanedSessions.get(surfaceId);
 }
 
@@ -223,6 +236,13 @@ export function agentSessionHost(surfaceId: SurfaceId): AgentSessionHost | undef
   const record = records.get(surfaceId);
   if (record?.sessionId) return record.sessionHost;
   return orphanedSessions.get(surfaceId)?.host;
+}
+
+/** The config dir of that same handle, undefined for the default one. */
+export function agentSessionConfigDir(surfaceId: SurfaceId): string | undefined {
+  const record = records.get(surfaceId);
+  if (record?.sessionId) return record.sessionConfigDir;
+  return orphanedSessions.get(surfaceId)?.configDir;
 }
 
 function blank(surfaceId: SurfaceId): AgentStateRecord {
@@ -575,7 +595,7 @@ function isSessionProvider(value: unknown): value is AgentSessionProvider {
 /** `pane.report_agent_session` — tie the pane to a resumable session handle. */
 export function reportAgentSession(
   surfaceId: SurfaceId,
-  params: { seq?: number; sessionId: string | null; provider?: unknown; host?: unknown },
+  params: { seq?: number; sessionId: string | null; provider?: unknown; host?: unknown; configDir?: unknown },
 ): AgentStateRecord | null {
   // Validated at the door, not at the point of use (issue #186). This value
   // arrives over the named pipe — a public interface — and since #186 it can
@@ -595,10 +615,14 @@ export function reportAgentSession(
   if (sessionOnly) record.sessionOnly = true;
   // Anything but the one known value means Windows, as every report before #428 did.
   const host: AgentSessionHost | undefined = params.host === 'wsl' ? 'wsl' : undefined;
-  const changed = record.sessionId !== sessionId || record.sessionProvider !== provider || record.sessionHost !== host;
+  // A WSL Claude's config dir is a path inside the distro.
+  const configDir = sessionId && provider === 'claude' && host !== 'wsl' ? normalizeClaudeConfigDir(params.configDir) : undefined;
+  const changed = record.sessionId !== sessionId || record.sessionProvider !== provider || record.sessionHost !== host
+    || record.sessionConfigDir !== configDir;
   record.sessionId = sessionId;
   record.sessionProvider = provider;
   record.sessionHost = host;
+  record.sessionConfigDir = configDir;
   releasedSessions.delete(surfaceId);
   orphanedSessions.delete(surfaceId);
   missingSessions.delete(surfaceId);
@@ -979,6 +1003,7 @@ export function clearAgentState(surfaceId: SurfaceId): void {
       provider: record.sessionProvider ?? 'claude',
       sessionId: record.sessionId,
       ...(record.sessionHost ? { host: record.sessionHost } : {}),
+      ...(record.sessionConfigDir ? { configDir: record.sessionConfigDir } : {}),
     });
   }
   forget(surfaceId, { release: false });
@@ -1026,6 +1051,7 @@ export interface AgentStateSnapshot {
   answeredAt: number | null;
   sessionId: string | null;
   sessionProvider?: AgentSessionProvider;
+  sessionConfigDir?: string;
   runDepth: number;
   metadata: AgentMetadata;
   updatedAt: number;
@@ -1044,6 +1070,7 @@ function snapshot(record: AgentStateRecord, now = Date.now()): AgentStateSnapsho
     answeredAt: record.answeredAt,
     sessionId: record.sessionId,
     sessionProvider: record.sessionProvider,
+    ...(record.sessionConfigDir ? { sessionConfigDir: record.sessionConfigDir } : {}),
     runDepth: record.runDepth,
     metadata: liveMetadata(record, now),
     updatedAt: record.updatedAt,

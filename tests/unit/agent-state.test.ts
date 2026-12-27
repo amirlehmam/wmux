@@ -17,6 +17,7 @@ import {
   listBlocked,
   clearAgentState,
   orphanedSession,
+  agentSessionConfigDir,
   wasAgentReleased,
   onAgentSessionChanged,
   resetAgentState,
@@ -289,6 +290,68 @@ describe('session handle and queries', () => {
     reportAgent(other, { runDelta: 1 });
     expect(getAgentState(surf)?.state).toBe('blocked');
     expect(getAgentState(other)?.state).toBe('working');
+  });
+});
+
+describe('the Claude config dir of a session', () => {
+  const dir = 'C:\\claude-profiles\\work';
+
+  it('is recorded for a Claude session', () => {
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: `${dir}\\` });
+    expect(agentSessionConfigDir(surf)).toBe(dir);
+    expect(getAgentState(surf)?.sessionConfigDir).toBe(dir);
+  });
+
+  it('is not recorded for another provider, a WSL host or an invalid value', () => {
+    for (const params of [
+      { provider: 'qwen', configDir: dir },
+      { host: 'wsl', configDir: dir },
+      { configDir: 'relative\\dir' },
+      { configDir: '' },
+    ]) {
+      resetAgentState();
+      reportAgentSession(surf, { sessionId: 'sess-abc', ...params });
+      expect(agentSessionConfigDir(surf), JSON.stringify(params)).toBeUndefined();
+      expect(getAgentState(surf)).not.toHaveProperty('sessionConfigDir');
+    }
+  });
+
+  it('is not recorded without a valid session id', () => {
+    for (const sessionId of [null, 'x; rm -rf /']) {
+      resetAgentState();
+      reportAgentSession(surf, { sessionId, configDir: dir });
+      expect(getAgentState(surf), String(sessionId)).not.toHaveProperty('sessionConfigDir');
+    }
+  });
+
+  it('is cleared by a later report without one', () => {
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: dir });
+    reportAgentSession(surf, { sessionId: 'sess-abc' });
+    expect(agentSessionConfigDir(surf)).toBeUndefined();
+    expect(getAgentState(surf)).not.toHaveProperty('sessionConfigDir');
+  });
+
+  it('asks for a save when only the dir changes', () => {
+    const changed = vi.fn();
+    const off = onAgentSessionChanged(changed);
+    reportAgentSession(surf, { sessionId: 'sess-abc' });
+    changed.mockClear();
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: dir });
+    expect(changed).toHaveBeenCalledTimes(1);
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: dir });
+    expect(changed).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it('stays with the handle when the PTY dies, and goes when it is released', () => {
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: dir });
+    clearAgentState(surf);
+    expect(orphanedSession(surf)).toEqual({ provider: 'claude', sessionId: 'sess-abc', configDir: dir });
+    expect(agentSessionConfigDir(surf)).toBe(dir);
+
+    reportAgentSession(surf, { sessionId: 'sess-abc', configDir: dir });
+    releaseAgent(surf);
+    expect(agentSessionConfigDir(surf)).toBeUndefined();
   });
 });
 

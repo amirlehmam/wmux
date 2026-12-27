@@ -38,6 +38,13 @@ import type { SurfaceId } from '../shared/types';
 // `reportAgentSession` (agent-state.ts), and again in the renderer's
 // claude-resume-command.ts before the command is built, because session.json
 // is user-editable.
+//
+// A Claude run under `CLAUDE_CONFIG_DIR` keeps its transcripts there and not in
+// `~/.claude`, so the dir is stamped next to the id (`claudeConfigDir`) and the
+// startup prune looks for each surface's transcript in that dir. The hook reports
+// it for a local Windows Claude only (checked on Claude Code 2.1.358). A WSL
+// session's dir is a path inside the distro and a remote one's belongs to another
+// machine, so neither is reported and both are judged as before.
 
 /**
  * Claude Code session ids are UUIDs today. The pattern is deliberately wider
@@ -59,10 +66,34 @@ export function buildResumeCommand(sessionId: string): string {
   return `claude --resume ${sessionId}`;
 }
 
+/**
+ * The `CLAUDE_CONFIG_DIR` of a session, or `undefined` for "the default
+ * `~/.claude`". Anything not clearly a plain absolute Windows directory is also
+ * `undefined`: the value comes over the public pipe and ends up in a PTY's env.
+ */
+export function normalizeClaudeConfigDir(raw: unknown, home = os.homedir()): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (value.length < 1 || value.length > 1024) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return undefined;
+  // `${env:NAME}` would be expanded on its way into the PTY env (surface-env.ts).
+  if (value.includes('"') || value.includes('${')) return undefined;
+  // isAbsolute also accepts `\foo`, which depends on the current drive.
+  if (!path.win32.isAbsolute(value) || !/^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/.test(value)) return undefined;
+  if (value.split(/[\\/]/).includes('..')) return undefined;
+  // `\\?\` and `\\.\` are device namespaces shaped like a UNC server.
+  if (/^[\\/]{2}[?.][\\/]/.test(value)) return undefined;
+  let dir = path.win32.normalize(value);
+  // A drive root keeps its separator: a bare `C:` means "current dir on C".
+  if (dir.endsWith('\\') && !/^[A-Za-z]:\\$/.test(dir)) dir = dir.slice(0, -1);
+  return dir.toLowerCase() === path.win32.join(home, '.claude').toLowerCase() ? undefined : dir;
+}
+
 // ─── Tree walk ───────────────────────────────────────────────────────────────
 
 /** A persisted terminal surface, as far as this module needs to care. */
-type SurfaceLike = Record<string, unknown> & { id?: unknown; type?: unknown; claudeSessionId?: unknown; claudeSessionHost?: unknown };
+type SurfaceLike = Record<string, unknown> & { id?: unknown; type?: unknown; claudeSessionId?: unknown; claudeSessionHost?: unknown; claudeConfigDir?: unknown };
 
 /**
  * Map every surface in a serialized split tree, structurally sharing anything
@@ -97,11 +128,12 @@ export function mapSurfaces<T>(tree: T, fn: (surface: SurfaceLike) => SurfaceLik
   return { ...node, children: [left, right] } as unknown as T;
 }
 
-/** Copy without the stamped id, and without the host that described it. */
+/** Copy without the stamped id, and without the host and config dir that described it. */
 function withoutSessionId(surface: SurfaceLike): SurfaceLike {
   const rest = { ...surface };
   delete rest.claudeSessionId;
   delete rest.claudeSessionHost;
+  delete rest.claudeConfigDir;
   return rest;
 }
 
@@ -109,6 +141,7 @@ function withoutSessionId(surface: SurfaceLike): SurfaceLike {
 
 type SessionIdLookup = (surfaceId: SurfaceId) => string | null | undefined;
 type SessionHostLookup = (surfaceId: SurfaceId) => string | undefined;
+type SessionConfigDirLookup = (surfaceId: SurfaceId) => string | undefined;
 
 /**
  * Rewrite a split tree so every terminal surface that currently hosts a Claude
@@ -136,19 +169,31 @@ type SessionHostLookup = (surfaceId: SurfaceId) => string | undefined;
  * `hostLookup` says where a found id's transcript lives (#428). It travels with
  * the id as `claudeSessionHost` and follows the same three answers: a found id
  * sets or clears it, a released one removes it, silence keeps it.
+ * `configDirLookup` is the session's `claudeConfigDir`, under the same rules.
  */
-export function stampClaudeSessionIds<T>(tree: T, lookup: SessionIdLookup, hostLookup: SessionHostLookup = () => undefined): T {
+export function stampClaudeSessionIds<T>(
+  tree: T,
+  lookup: SessionIdLookup,
+  hostLookup: SessionHostLookup = () => undefined,
+  configDirLookup: SessionConfigDirLookup = () => undefined,
+): T {
   return mapSurfaces(tree, (s) => {
     if (s.type !== 'terminal') return s;
     const found = lookup(s.id as SurfaceId);
     if (found === undefined) return s;
     const next = isValidClaudeSessionId(found) ? found : undefined;
-    if (!next) return s.claudeSessionId === undefined && s.claudeSessionHost === undefined ? s : withoutSessionId(s);
+    if (!next) {
+      const bare = s.claudeSessionId === undefined && s.claudeSessionHost === undefined && s.claudeConfigDir === undefined;
+      return bare ? s : withoutSessionId(s);
+    }
     const host = hostLookup(s.id as SurfaceId) === 'wsl' ? 'wsl' : undefined;
-    if (next === s.claudeSessionId && host === s.claudeSessionHost) return s;
+    const configDir = configDirLookup(s.id as SurfaceId) || undefined;
+    if (next === s.claudeSessionId && host === s.claudeSessionHost && configDir === s.claudeConfigDir) return s;
     const stamped: SurfaceLike = { ...s, claudeSessionId: next };
     if (host) stamped.claudeSessionHost = host;
     else delete stamped.claudeSessionHost;
+    if (configDir) stamped.claudeConfigDir = configDir;
+    else delete stamped.claudeConfigDir;
     return stamped;
   });
 }
@@ -156,10 +201,18 @@ export function stampClaudeSessionIds<T>(tree: T, lookup: SessionIdLookup, hostL
 // ─── Pruning (load time) ─────────────────────────────────────────────────────
 
 /**
- * Every session id Claude Code still has a transcript for.
+ * The ids with a transcript in the default `~/.claude`, see
+ * `listKnownTranscriptIdsIn`.
+ */
+export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null {
+  return listKnownTranscriptIdsIn(path.join(home, '.claude'));
+}
+
+/**
+ * Every session id Claude Code still has a transcript for under one config dir.
  *
  * Claude stores one `<session-id>.jsonl` per conversation under
- * `~/.claude/projects/<encoded-cwd>/`. The directory name encodes the project
+ * `<configDir>/projects/<encoded-cwd>/`. The directory name encodes the project
  * path, but we deliberately do NOT try to match a pane's cwd to an encoded
  * directory: the encoding is Claude's private detail, and a pane whose folder
  * moved would then silently lose a resumable session. Existence anywhere is
@@ -170,8 +223,8 @@ export function stampClaudeSessionIds<T>(tree: T, lookup: SessionIdLookup, hostL
  * treat as "keep everything" — pruning on an unreadable directory would throw
  * away every id the first time wmux ran without Claude present.
  */
-export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null {
-  const root = path.join(home, '.claude', 'projects');
+export function listKnownTranscriptIdsIn(configDir: string): Set<string> | null {
+  const root = path.join(configDir, 'projects');
   let projects: fs.Dirent[];
   try {
     projects = fs.readdirSync(root, { withFileTypes: true });
@@ -194,6 +247,29 @@ export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null 
   return ids;
 }
 
+/** The known ids of one config dir (`undefined` = default), or null for "cannot tell". */
+export type KnownFor = (configDir: string | undefined) => Set<string> | null;
+
+/**
+ * A `KnownFor` that reads each config dir at most once: startup is synchronous
+ * and already slow enough (#176) without re-listing every project per pane.
+ */
+export function createTranscriptIndex(home = os.homedir()): KnownFor {
+  const seen = new Map<string, Set<string> | null>();
+  return (configDir) => {
+    // A network dir can block startup for the SMB timeout, and a \\wsl.localhost one boots its distro.
+    if (configDir?.startsWith('\\\\')) return null;
+    const root = configDir ?? path.join(home, '.claude');
+    const key = path.resolve(root).toLowerCase();
+    let ids = seen.get(key);
+    if (ids === undefined) {
+      ids = listKnownTranscriptIdsIn(root);
+      seen.set(key, ids);
+    }
+    return ids;
+  };
+}
+
 /**
  * Drop stamped ids whose transcript is gone, before any of them reaches a
  * shell. Without this, deleting a conversation (or carrying a session.json to
@@ -205,19 +281,22 @@ export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null 
  */
 export function pruneDeadClaudeSessions<T>(
   tree: T,
-  known: Set<string> | null,
+  known: Set<string> | null | KnownFor,
 ): { tree: T; dropped: number } {
-  if (!known) return { tree, dropped: 0 };
+  const knownFor: KnownFor = typeof known === 'function' ? known : () => known;
   let dropped = 0;
   const next = mapSurfaces(tree, (s) => {
     const id = s.claudeSessionId;
     if (typeof id !== 'string') return s;
-    // A WSL pane's transcript is in the distro's ~/.claude (#428), and `known`
-    // is the Windows one only. Absence there says nothing, so the id is kept,
+    // Validated again because session.json is user-editable.
+    const ids = knownFor(normalizeClaudeConfigDir(s.claudeConfigDir));
+    if (!ids) return s;
+    // A WSL pane's transcript is in the distro's ~/.claude (#428), and `ids`
+    // lists Windows ones only. Absence there says nothing, so the id is kept,
     // as every id is when Claude's directory cannot be read. Checking the
     // distro instead would mean wsl.exe on the startup path, and could boot a
     // stopped distro just to restore a tab.
-    const onDisk = s.claudeSessionHost === 'wsl' || known.has(id);
+    const onDisk = s.claudeSessionHost === 'wsl' || ids.has(id);
     if (isValidClaudeSessionId(id) && onDisk) return s;
     dropped++;
     return withoutSessionId(s);
