@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import * as fs from 'fs';
+import nodeFs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -9,6 +10,8 @@ import {
   buildResumeCommand,
   stampClaudeSessionIds,
   listKnownTranscriptIds,
+  listKnownTranscriptIdsIn,
+  createTranscriptIndex,
   pruneDeadClaudeSessions,
   normalizeClaudeConfigDir,
 } from '../../src/main/claude-resume';
@@ -329,6 +332,100 @@ describe('stampClaudeSessionIds with a host (#428)', () => {
   it('returns the same tree when id and host are unchanged', () => {
     const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
     expect(stampClaudeSessionIds(tree, () => ID_A, wsl)).toBe(tree);
+  });
+});
+
+// The dirs are real ones, and the validator only accepts Windows paths.
+describe.runIf(process.platform === 'win32')('the startup prune per config dir', () => {
+  let home: string;
+  let work: string;
+
+  const transcript = (configDir: string, id: string) => {
+    const project = path.join(configDir, 'projects', 'proj');
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, `${id}.jsonl`), '');
+  };
+  const surface = (id: string, extra: Record<string, unknown> = {}) =>
+    leaf([terminal('surf-1', { claudeSessionId: id, ...extra })]);
+  const prune = (tree: unknown) => pruneDeadClaudeSessions(tree, createTranscriptIndex(home));
+
+  beforeAll(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-claude-'));
+    work = path.join(home, '.claude-work');
+    transcript(path.join(home, '.claude'), ID_A);
+    transcript(work, ID_B);
+  });
+  afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  it('lists the ids of the given config dir only', () => {
+    expect([...listKnownTranscriptIdsIn(work)!]).toEqual([ID_B]);
+  });
+
+  it('keeps an id found only in its own config dir', () => {
+    const tree = surface(ID_B, { claudeConfigDir: work });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('drops an id and its dir when neither root has the transcript', () => {
+    const missing = 'ffffffff-0000-0000-0000-000000000000';
+    const { tree, dropped } = prune(surface(missing, { claudeConfigDir: work }));
+    expect(tree).toEqual(leaf([terminal('surf-1')]));
+    expect(dropped).toBe(1);
+  });
+
+  it('does not look in the default dir for a session of another one', () => {
+    expect(prune(surface(ID_A, { claudeConfigDir: work })).dropped).toBe(1);
+  });
+
+  it('keeps the id when its config dir cannot be read', () => {
+    const tree = surface(ID_B, { claudeConfigDir: path.join(home, 'gone') });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('judges a surface without a dir by ~/.claude, as before', () => {
+    expect(prune(surface(ID_A)).dropped).toBe(0);
+    expect(prune(surface(ID_B)).dropped).toBe(1);
+  });
+
+  it('still keeps a WSL id it cannot find', () => {
+    const tree = surface(ID_B, { claudeSessionHost: 'wsl' });
+    expect(prune(tree)).toEqual({ tree, dropped: 0 });
+  });
+
+  it('uses the default dir for an edited, invalid one', () => {
+    const claudeConfigDir = `${work}\\..\\.claude-work`;
+    expect(prune(surface(ID_A, { claudeConfigDir })).dropped).toBe(0);
+    expect(prune(surface(ID_B, { claudeConfigDir })).dropped).toBe(1);
+  });
+
+  it('keeps the id of a UNC config dir without reading it', () => {
+    const spy = vi.spyOn(nodeFs, 'readdirSync');
+    try {
+      const tree = surface(ID_A, { claudeConfigDir: '\\\\server\\share\\claude' });
+      expect(prune(tree)).toEqual({ tree, dropped: 0 });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('reads each config dir once, whatever its letter case', () => {
+    const spy = vi.spyOn(nodeFs, 'readdirSync');
+    try {
+      const knownFor = createTranscriptIndex(home);
+      knownFor(work);
+      knownFor(work.toUpperCase());
+      knownFor(undefined);
+      knownFor(undefined);
+      const roots = spy.mock.calls
+        .map(([dir]) => String(dir).toLowerCase())
+        .filter((dir) => dir.endsWith('projects'));
+      expect(roots).toEqual(
+        [work, path.join(home, '.claude')].map((dir) => path.join(dir, 'projects').toLowerCase()),
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

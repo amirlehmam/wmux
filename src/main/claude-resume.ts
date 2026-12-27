@@ -38,6 +38,13 @@ import type { SurfaceId } from '../shared/types';
 // `reportAgentSession` (agent-state.ts), and again in the renderer's
 // claude-resume-command.ts before the command is built, because session.json
 // is user-editable.
+//
+// A Claude run under `CLAUDE_CONFIG_DIR` keeps its transcripts there and not in
+// `~/.claude`, so the dir is stamped next to the id (`claudeConfigDir`) and the
+// startup prune looks for each surface's transcript in that dir. The hook reports
+// it for a local Windows Claude only (checked on Claude Code 2.1.358). A WSL
+// session's dir is a path inside the distro and a remote one's belongs to another
+// machine, so neither is reported and both are judged as before.
 
 /**
  * Claude Code session ids are UUIDs today. The pattern is deliberately wider
@@ -194,10 +201,18 @@ export function stampClaudeSessionIds<T>(
 // ─── Pruning (load time) ─────────────────────────────────────────────────────
 
 /**
- * Every session id Claude Code still has a transcript for.
+ * The ids with a transcript in the default `~/.claude`, see
+ * `listKnownTranscriptIdsIn`.
+ */
+export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null {
+  return listKnownTranscriptIdsIn(path.join(home, '.claude'));
+}
+
+/**
+ * Every session id Claude Code still has a transcript for under one config dir.
  *
  * Claude stores one `<session-id>.jsonl` per conversation under
- * `~/.claude/projects/<encoded-cwd>/`. The directory name encodes the project
+ * `<configDir>/projects/<encoded-cwd>/`. The directory name encodes the project
  * path, but we deliberately do NOT try to match a pane's cwd to an encoded
  * directory: the encoding is Claude's private detail, and a pane whose folder
  * moved would then silently lose a resumable session. Existence anywhere is
@@ -208,8 +223,8 @@ export function stampClaudeSessionIds<T>(
  * treat as "keep everything" — pruning on an unreadable directory would throw
  * away every id the first time wmux ran without Claude present.
  */
-export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null {
-  const root = path.join(home, '.claude', 'projects');
+export function listKnownTranscriptIdsIn(configDir: string): Set<string> | null {
+  const root = path.join(configDir, 'projects');
   let projects: fs.Dirent[];
   try {
     projects = fs.readdirSync(root, { withFileTypes: true });
@@ -232,6 +247,29 @@ export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null 
   return ids;
 }
 
+/** The known ids of one config dir (`undefined` = default), or null for "cannot tell". */
+export type KnownFor = (configDir: string | undefined) => Set<string> | null;
+
+/**
+ * A `KnownFor` that reads each config dir at most once: startup is synchronous
+ * and already slow enough (#176) without re-listing every project per pane.
+ */
+export function createTranscriptIndex(home = os.homedir()): KnownFor {
+  const seen = new Map<string, Set<string> | null>();
+  return (configDir) => {
+    // A network dir can block startup for the SMB timeout, and a \\wsl.localhost one boots its distro.
+    if (configDir?.startsWith('\\\\')) return null;
+    const root = configDir ?? path.join(home, '.claude');
+    const key = path.resolve(root).toLowerCase();
+    let ids = seen.get(key);
+    if (ids === undefined) {
+      ids = listKnownTranscriptIdsIn(root);
+      seen.set(key, ids);
+    }
+    return ids;
+  };
+}
+
 /**
  * Drop stamped ids whose transcript is gone, before any of them reaches a
  * shell. Without this, deleting a conversation (or carrying a session.json to
@@ -243,19 +281,22 @@ export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null 
  */
 export function pruneDeadClaudeSessions<T>(
   tree: T,
-  known: Set<string> | null,
+  known: Set<string> | null | KnownFor,
 ): { tree: T; dropped: number } {
-  if (!known) return { tree, dropped: 0 };
+  const knownFor: KnownFor = typeof known === 'function' ? known : () => known;
   let dropped = 0;
   const next = mapSurfaces(tree, (s) => {
     const id = s.claudeSessionId;
     if (typeof id !== 'string') return s;
-    // A WSL pane's transcript is in the distro's ~/.claude (#428), and `known`
-    // is the Windows one only. Absence there says nothing, so the id is kept,
+    // Validated again because session.json is user-editable.
+    const ids = knownFor(normalizeClaudeConfigDir(s.claudeConfigDir));
+    if (!ids) return s;
+    // A WSL pane's transcript is in the distro's ~/.claude (#428), and `ids`
+    // lists Windows ones only. Absence there says nothing, so the id is kept,
     // as every id is when Claude's directory cannot be read. Checking the
     // distro instead would mean wsl.exe on the startup path, and could boot a
     // stopped distro just to restore a tab.
-    const onDisk = s.claudeSessionHost === 'wsl' || known.has(id);
+    const onDisk = s.claudeSessionHost === 'wsl' || ids.has(id);
     if (isValidClaudeSessionId(id) && onDisk) return s;
     dropped++;
     return withoutSessionId(s);
