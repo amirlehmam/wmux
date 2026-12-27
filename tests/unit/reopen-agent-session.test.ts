@@ -89,6 +89,58 @@ describe('Ctrl+Shift+T reopens the agent session of the most recently closed tab
     expect(surface(reopened).codexSessionId).toBe(CODEX_ID);
   });
 
+  const CONFIG_DIR = 'C:\\Users\\dev\\.claude-work';
+
+  function closeAndReopen(state?: unknown, stamped?: Partial<SurfaceRef>): SurfaceRef {
+    const id = useStore.getState().addSurface(workspaceId, paneId, 'terminal')!;
+    if (stamped) useStore.getState().updateSurface(workspaceId, paneId, id, stamped);
+    useStore.setState({ agentStates: state ? { [id]: state } : {} });
+    useStore.getState().closeSurface(workspaceId, paneId, id);
+    return surface(useStore.getState().reopenClosedSurface(workspaceId, paneId)!);
+  }
+
+  it('carries the live Claude config dir with the session', () => {
+    const reopened = closeAndReopen({ sessionId: CLAUDE_ID, sessionProvider: 'claude', sessionConfigDir: CONFIG_DIR });
+    expect(reopened.claudeSessionId).toBe(CLAUDE_ID);
+    expect(reopened.claudeConfigDir).toBe(CONFIG_DIR);
+  });
+
+  it('carries a restored tab’s stamped config dir when its agent has not reported yet', () => {
+    const reopened = closeAndReopen(undefined, { claudeSessionId: CLAUDE_ID, claudeConfigDir: CONFIG_DIR });
+    expect(reopened.claudeSessionId).toBe(CLAUDE_ID);
+    expect(reopened.claudeConfigDir).toBe(CONFIG_DIR);
+  });
+
+  it('a live report without a dir wins over a stamped one', () => {
+    const reopened = closeAndReopen(
+      { sessionId: CLAUDE_ID, sessionProvider: 'claude' },
+      { claudeSessionId: CLAUDE_ID, claudeConfigDir: CONFIG_DIR },
+    );
+    expect(reopened.claudeSessionId).toBe(CLAUDE_ID);
+    expect(reopened.claudeConfigDir).toBeUndefined();
+  });
+
+  it('never gives another provider’s tab a config dir', () => {
+    const live = closeAndReopen({ sessionId: CODEX_ID, sessionProvider: 'codex', sessionConfigDir: CONFIG_DIR });
+    expect(live.codexSessionId).toBe(CODEX_ID);
+    expect(live.claudeConfigDir).toBeUndefined();
+
+    const stamped = closeAndReopen(undefined, { codexSessionId: CODEX_ID, claudeConfigDir: CONFIG_DIR });
+    expect(stamped.codexSessionId).toBe(CODEX_ID);
+    expect(stamped.claudeConfigDir).toBeUndefined();
+  });
+
+  it('an older entry loses the config dir together with its session', () => {
+    closeAgentTab({ sessionId: CLAUDE_ID, sessionProvider: 'claude', sessionConfigDir: CONFIG_DIR });
+    const plain = useStore.getState().addSurface(workspaceId, paneId, 'terminal')!;
+    useStore.getState().closeSurface(workspaceId, paneId, plain);
+
+    useStore.getState().reopenClosedSurface(workspaceId, paneId);
+    const older = surface(useStore.getState().reopenClosedSurface(workspaceId, paneId)!);
+    expect(older.claudeSessionId).toBeUndefined();
+    expect(older.claudeConfigDir).toBeUndefined();
+  });
+
   it('a plain reopened tab is not force-resumed', () => {
     const plain = useStore.getState().addSurface(workspaceId, paneId, 'terminal')!;
     useStore.getState().closeSurface(workspaceId, paneId, plain);

@@ -302,7 +302,7 @@ interface ClosedSurface {
    * undo for the tab you just closed by accident; ten closes later it is a
    * surprise agent starting in a tab you no longer remember.
    */
-  agentSession?: { field: AgentSessionField; id: string };
+  agentSession?: { field: AgentSessionField; id: string; configDir?: string };
 }
 const closedSurfaceStack: ClosedSurface[] = [];
 const MAX_CLOSED_SURFACES = 25;
@@ -319,7 +319,7 @@ const AGENT_SESSION_FIELD = {
 } as const satisfies Record<string, keyof SurfaceRef>;
 type AgentSessionField = (typeof AGENT_SESSION_FIELD)[keyof typeof AGENT_SESSION_FIELD];
 
-type AgentStateView = { sessionId?: string | null; sessionProvider?: string | null };
+type AgentStateView = { sessionId?: string | null; sessionProvider?: string | null; sessionConfigDir?: string };
 
 /**
  * The agent session a surface holds right now, or undefined.
@@ -341,12 +341,17 @@ function agentSessionOf(
     if (!live.sessionId) return undefined;
     // An absent provider is Claude: that is what every report before #261 meant.
     const field = AGENT_SESSION_FIELD[(live.sessionProvider ?? 'claude') as keyof typeof AGENT_SESSION_FIELD];
-    return field ? { field, id: live.sessionId } : undefined;
+    return field ? toAgentSession(field, live.sessionId, live.sessionConfigDir) : undefined;
   }
   const stamped = Object.values(AGENT_SESSION_FIELD).filter((f) => typeof surface[f] === 'string' && surface[f]);
   // Two providers' handles on one tab is ambiguous; resume neither.
   if (stamped.length !== 1) return undefined;
-  return { field: stamped[0], id: surface[stamped[0]] as string };
+  return toAgentSession(stamped[0], surface[stamped[0]] as string, surface.claudeConfigDir);
+}
+
+/** Only Claude keeps a config dir (SurfaceRef.claudeConfigDir). */
+function toAgentSession(field: AgentSessionField, id: string, configDir: string | undefined): ClosedSurface['agentSession'] {
+  return field === 'claudeSessionId' && configDir ? { field, id, configDir } : { field, id };
 }
 
 // Workspaces where the user closed the auto-opened diff tab (issue #141).
@@ -792,7 +797,8 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       // forceResumeOnSpawn lifts the restore-on-startup preference for this one
       // surface: those prefs exist so a restart does not launch an agent in
       // every pane at once, and Ctrl+Shift+T is the user asking for exactly one.
-      updateSurface(workspaceId, paneId, reopenedId, { [restored.agentSession.field]: restored.agentSession.id });
+      const { field, id, configDir } = restored.agentSession;
+      updateSurface(workspaceId, paneId, reopenedId, { [field]: id, ...(configDir ? { claudeConfigDir: configDir } : {}) });
       forceResumeOnSpawn(reopenedId);
     }
     if (reopenedId && restored.explorerRootSurfaceId && restored.workspaceId === workspaceId) {
