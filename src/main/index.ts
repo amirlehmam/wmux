@@ -1431,6 +1431,7 @@ function handleHookEvent(params: any): void {
       // A WSL pane's Claude keeps its transcript in the distro (#428), where the
       // startup prune cannot look; the mark exempts it from that prune.
       host: params.host === 'wsl' ? 'wsl' : undefined,
+      configDir: params.configDir,
     });
   }
 
