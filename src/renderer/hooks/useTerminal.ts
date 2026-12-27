@@ -76,7 +76,7 @@ import {
   setAttended as setAnchorAttended,
 } from '../utils/prompt-anchor';
 import { isFollowingOutput, shouldFollowOnReveal } from '../utils/reveal-follow';
-import { withClaudeResume } from './claude-resume-command';
+import { withClaudeResume, resumeSpawnEnv } from './claude-resume-command';
 import '@xterm/xterm/css/xterm.css';
 import { trackTerminal, markTerminalDisposed } from '../utils/terminal-census';
 import { setTerminalRenderPaused } from '../utils/terminal-render-pause';
@@ -122,6 +122,8 @@ interface UseTerminalOptions {
    * this surface gets in this run — see `claude-resume-command.ts`.
    */
   claudeSessionId?: string;
+  /** `CLAUDE_CONFIG_DIR` that session ran under, set on the PTY that resumes it. */
+  claudeConfigDir?: string;
   /** Exact Codex conversation to resume, independently of Claude. */
   codexSessionId?: string;
   /** OpenCode session to resume on a restored pane (#290). */
@@ -955,7 +957,7 @@ export async function fetchTheme(name: string): Promise<ThemeConfig> {
   }
 }
 
-export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = true, attachGeneration, fontZoom = 1, colorScheme, startupCommands, env, claudeSessionId, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile }: UseTerminalOptions = {}): UseTerminalResult {
+export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = true, attachGeneration, fontZoom = 1, colorScheme, startupCommands, env, claudeSessionId, claudeConfigDir, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile }: UseTerminalOptions = {}): UseTerminalResult {
   const t = useT();
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
@@ -990,6 +992,8 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   envRef.current = env;
   const claudeSessionIdRef = useRef<string | undefined>(claudeSessionId);
   claudeSessionIdRef.current = claudeSessionId;
+  const claudeConfigDirRef = useRef<string | undefined>(claudeConfigDir);
+  claudeConfigDirRef.current = claudeConfigDir;
   const codexSessionIdRef = useRef<string | undefined>(codexSessionId);
   codexSessionIdRef.current = codexSessionId;
   const opencodeSessionIdRef = useRef<string | undefined>(opencodeSessionId);
@@ -2026,8 +2030,15 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           piEnabled: useStore.getState().workspacePrefs.restorePiSessions,
           shell: effectiveShell,
         }) : startupCommandsRef.current;
+        const env = resumeSpawnEnv({
+          base: startupCommandsRef.current,
+          spawnCommands,
+          env: envRef.current ?? {},
+          claudeSessionId: claudeSessionIdRef.current,
+          claudeConfigDir: claudeConfigDirRef.current,
+        });
         return window.wmux.pty.create({ shell: effectiveShell, cwd: effectiveCwd,
-          env: envRef.current ?? {}, surfaceId, startupCommands: spawnCommands, cols, rows,
+          env, surfaceId, startupCommands: spawnCommands, cols, rows,
           conptyInheritCursor: inheritCursor }) as
           Promise<{ id: string; shell: string; launchShell: string; reused: boolean; shellFallbackFrom?: string }>;
       },
