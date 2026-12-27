@@ -59,6 +59,30 @@ export function buildResumeCommand(sessionId: string): string {
   return `claude --resume ${sessionId}`;
 }
 
+/**
+ * The `CLAUDE_CONFIG_DIR` of a session, or `undefined` for "the default
+ * `~/.claude`". Anything not clearly a plain absolute Windows directory is also
+ * `undefined`: the value comes over the public pipe and ends up in a PTY's env.
+ */
+export function normalizeClaudeConfigDir(raw: unknown, home = os.homedir()): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const value = raw.trim();
+  if (value.length < 1 || value.length > 1024) return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return undefined;
+  // `${env:NAME}` would be expanded on its way into the PTY env (surface-env.ts).
+  if (value.includes('"') || value.includes('${')) return undefined;
+  // isAbsolute also accepts `\foo`, which depends on the current drive.
+  if (!path.win32.isAbsolute(value) || !/^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/.test(value)) return undefined;
+  if (value.split(/[\\/]/).includes('..')) return undefined;
+  // `\\?\` and `\\.\` are device namespaces shaped like a UNC server.
+  if (/^[\\/]{2}[?.][\\/]/.test(value)) return undefined;
+  let dir = path.win32.normalize(value);
+  // A drive root keeps its separator: a bare `C:` means "current dir on C".
+  if (dir.endsWith('\\') && !/^[A-Za-z]:\\$/.test(dir)) dir = dir.slice(0, -1);
+  return dir.toLowerCase() === path.win32.join(home, '.claude').toLowerCase() ? undefined : dir;
+}
+
 // ─── Tree walk ───────────────────────────────────────────────────────────────
 
 /** A persisted terminal surface, as far as this module needs to care. */

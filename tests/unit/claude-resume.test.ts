@@ -10,6 +10,7 @@ import {
   stampClaudeSessionIds,
   listKnownTranscriptIds,
   pruneDeadClaudeSessions,
+  normalizeClaudeConfigDir,
 } from '../../src/main/claude-resume';
 
 const ID_A = '11111111-2222-3333-4444-555555555555';
@@ -67,6 +68,64 @@ describe('isValidClaudeSessionId', () => {
     // An unanchored pattern would match the good-looking middle of a bad value.
     expect(CLAUDE_SESSION_ID_RE.source.startsWith('^')).toBe(true);
     expect(CLAUDE_SESSION_ID_RE.source.endsWith('$')).toBe(true);
+  });
+});
+
+describe('normalizeClaudeConfigDir', () => {
+  const HOME = 'C:\\Users\\dev';
+  const normalize = (raw: unknown) => normalizeClaudeConfigDir(raw, HOME);
+
+  it('accepts a drive path and a UNC path', () => {
+    expect(normalize('C:\\Users\\dev\\.claude-work')).toBe('C:\\Users\\dev\\.claude-work');
+    expect(normalize('\\\\server\\share\\claude')).toBe('\\\\server\\share\\claude');
+  });
+
+  it('normalises separators, spaces around and a trailing slash', () => {
+    expect(normalize('  D:/profiles/work/ ')).toBe('D:\\profiles\\work');
+    expect(normalize('\\\\server\\share\\')).toBe('\\\\server\\share');
+    expect(normalize('D:\\')).toBe('D:\\');
+  });
+
+  it('reads the default dir as "no dir", in any letter case', () => {
+    for (const raw of ['C:\\Users\\dev\\.claude', 'c:\\users\\DEV\\.Claude\\', 'C:/Users/dev/.claude']) {
+      expect(normalize(raw), raw).toBeUndefined();
+    }
+  });
+
+  it('rejects everything that is not a plain absolute directory', () => {
+    for (const bad of [
+      '.claude-work',
+      '~\\.claude-work',
+      'C:claude',
+      '\\claude',
+      '/home/dev/.claude-work',
+      '\\\\server',
+      'C:\\profiles\\..\\work',
+      'C:\\profiles\\wo\nrk',
+      'C:\\profiles\\wo\u007frk',
+      'C:\\profiles\\"work"',
+      'C:\\profiles\\${env:SECRET}',
+      '',
+      '   ',
+      `C:\\${'a'.repeat(1022)}`,
+    ]) {
+      expect(normalize(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(normalize(`C:\\${'a'.repeat(1021)}`)).toHaveLength(1024);
+  });
+
+  it('rejects the \\\\?\\ device namespace', () => {
+    expect(normalize('\\\\?\\C:\\profiles\\work')).toBeUndefined();
+  });
+
+  it('rejects the \\\\.\\ device namespace', () => {
+    expect(normalize('\\\\.\\pipe\\x')).toBeUndefined();
+  });
+
+  it('rejects non-strings', () => {
+    for (const bad of [undefined, null, 42, {}, ['C:\\work']]) {
+      expect(normalize(bad)).toBeUndefined();
+    }
   });
 });
 
