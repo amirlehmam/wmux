@@ -331,3 +331,60 @@ describe('stampClaudeSessionIds with a host (#428)', () => {
     expect(stampClaudeSessionIds(tree, () => ID_A, wsl)).toBe(tree);
   });
 });
+
+describe('stampClaudeSessionIds with a config dir', () => {
+  const DIR = 'C:\\Users\\dev\\.claude-personal';
+  const none = () => undefined;
+  const dir = () => DIR;
+  const wsl = () => 'wsl';
+  const stamped = (extra = {}) => leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeConfigDir: DIR, ...extra })]);
+
+  it('sets the dir with the id', () => {
+    const out = stampClaudeSessionIds(leaf([terminal('surf-1')]), () => ID_A, none, dir);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A, claudeConfigDir: DIR }));
+  });
+
+  it('adds it to a surface that already has the id', () => {
+    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A })]);
+    const out = stampClaudeSessionIds(tree, () => ID_A, none, dir);
+    expect((out as any).surfaces[0].claudeConfigDir).toBe(DIR);
+  });
+
+  it('clears it when the report carries none', () => {
+    const out = stampClaudeSessionIds(stamped(), () => ID_A);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A }));
+    expect((out as any).surfaces[0]).not.toHaveProperty('claudeConfigDir');
+  });
+
+  it('removes it with the id on release', () => {
+    const out = stampClaudeSessionIds(stamped(), () => null, none, dir);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1'));
+  });
+
+  it('removes a dir left without an id', () => {
+    const tree = leaf([terminal('surf-1', { claudeConfigDir: DIR })]);
+    const out = stampClaudeSessionIds(tree, () => null);
+    expect((out as any).surfaces[0]).toEqual(terminal('surf-1'));
+  });
+
+  it('keeps it, and the tree, while the pane is silent', () => {
+    const tree = stamped();
+    expect(stampClaudeSessionIds(tree, () => undefined)).toBe(tree);
+  });
+
+  it('keeps the tree when nothing changed', () => {
+    const tree = stamped();
+    expect(stampClaudeSessionIds(tree, () => ID_A, none, dir)).toBe(tree);
+  });
+
+  it('treats the host and the dir independently', () => {
+    const both = stampClaudeSessionIds(leaf([terminal('surf-1')]), () => ID_A, wsl, dir) as any;
+    expect(both.surfaces[0]).toMatchObject({ claudeSessionHost: 'wsl', claudeConfigDir: DIR });
+    expect(stampClaudeSessionIds(both, () => ID_A, wsl, dir)).toBe(both);
+    expect(stampClaudeSessionIds(both, () => undefined)).toBe(both);
+    const released = stampClaudeSessionIds(both, () => null) as any;
+    expect(released.surfaces[0]).toEqual(terminal('surf-1'));
+    const hostOnly = stampClaudeSessionIds(both, () => ID_A, wsl) as any;
+    expect(hostOnly.surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' }));
+  });
+});

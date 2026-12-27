@@ -86,7 +86,7 @@ export function normalizeClaudeConfigDir(raw: unknown, home = os.homedir()): str
 // ─── Tree walk ───────────────────────────────────────────────────────────────
 
 /** A persisted terminal surface, as far as this module needs to care. */
-type SurfaceLike = Record<string, unknown> & { id?: unknown; type?: unknown; claudeSessionId?: unknown; claudeSessionHost?: unknown };
+type SurfaceLike = Record<string, unknown> & { id?: unknown; type?: unknown; claudeSessionId?: unknown; claudeSessionHost?: unknown; claudeConfigDir?: unknown };
 
 /**
  * Map every surface in a serialized split tree, structurally sharing anything
@@ -121,11 +121,12 @@ export function mapSurfaces<T>(tree: T, fn: (surface: SurfaceLike) => SurfaceLik
   return { ...node, children: [left, right] } as unknown as T;
 }
 
-/** Copy without the stamped id, and without the host that described it. */
+/** Copy without the stamped id, and without the host and config dir that described it. */
 function withoutSessionId(surface: SurfaceLike): SurfaceLike {
   const rest = { ...surface };
   delete rest.claudeSessionId;
   delete rest.claudeSessionHost;
+  delete rest.claudeConfigDir;
   return rest;
 }
 
@@ -133,6 +134,7 @@ function withoutSessionId(surface: SurfaceLike): SurfaceLike {
 
 type SessionIdLookup = (surfaceId: SurfaceId) => string | null | undefined;
 type SessionHostLookup = (surfaceId: SurfaceId) => string | undefined;
+type SessionConfigDirLookup = (surfaceId: SurfaceId) => string | undefined;
 
 /**
  * Rewrite a split tree so every terminal surface that currently hosts a Claude
@@ -160,19 +162,31 @@ type SessionHostLookup = (surfaceId: SurfaceId) => string | undefined;
  * `hostLookup` says where a found id's transcript lives (#428). It travels with
  * the id as `claudeSessionHost` and follows the same three answers: a found id
  * sets or clears it, a released one removes it, silence keeps it.
+ * `configDirLookup` is the session's `claudeConfigDir`, under the same rules.
  */
-export function stampClaudeSessionIds<T>(tree: T, lookup: SessionIdLookup, hostLookup: SessionHostLookup = () => undefined): T {
+export function stampClaudeSessionIds<T>(
+  tree: T,
+  lookup: SessionIdLookup,
+  hostLookup: SessionHostLookup = () => undefined,
+  configDirLookup: SessionConfigDirLookup = () => undefined,
+): T {
   return mapSurfaces(tree, (s) => {
     if (s.type !== 'terminal') return s;
     const found = lookup(s.id as SurfaceId);
     if (found === undefined) return s;
     const next = isValidClaudeSessionId(found) ? found : undefined;
-    if (!next) return s.claudeSessionId === undefined && s.claudeSessionHost === undefined ? s : withoutSessionId(s);
+    if (!next) {
+      const bare = s.claudeSessionId === undefined && s.claudeSessionHost === undefined && s.claudeConfigDir === undefined;
+      return bare ? s : withoutSessionId(s);
+    }
     const host = hostLookup(s.id as SurfaceId) === 'wsl' ? 'wsl' : undefined;
-    if (next === s.claudeSessionId && host === s.claudeSessionHost) return s;
+    const configDir = configDirLookup(s.id as SurfaceId) || undefined;
+    if (next === s.claudeSessionId && host === s.claudeSessionHost && configDir === s.claudeConfigDir) return s;
     const stamped: SurfaceLike = { ...s, claudeSessionId: next };
     if (host) stamped.claudeSessionHost = host;
     else delete stamped.claudeSessionHost;
+    if (configDir) stamped.claudeConfigDir = configDir;
+    else delete stamped.claudeConfigDir;
     return stamped;
   });
 }

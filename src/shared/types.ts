@@ -185,6 +185,12 @@ export interface SurfaceRef {
    * calling it dead. Stamped and removed together with the id.
    */
   claudeSessionHost?: 'wsl';
+  /**
+   * The `CLAUDE_CONFIG_DIR` that `claudeSessionId` ran under, absent for the
+   * default `~/.claude`. Its transcript lives there, so a resume needs it.
+   * Stamped and removed together with the id.
+   */
+  claudeConfigDir?: string;
   /** Exact Codex conversation to resume, independently of Claude. */
   codexSessionId?: string;
   /**
