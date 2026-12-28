@@ -253,6 +253,17 @@ describe('safe agent integration defaults', () => {
     }
   });
 
+  it('discloses the extra Claude Code config dirs in the dialog AND beside the toggles that write them', () => {
+    const panel = fs.readFileSync(
+      path.resolve(__dirname, '../../src/renderer/components/Settings/AgentIntegrationSettings.tsx'), 'utf-8',
+    );
+    expect(INTEGRATION_CONSENT_DETAIL).toContain('each extra Claude Code config directory');
+    for (const feature of ['instructions', 'hooks', 'browserMcp']) {
+      const hint = panel.match(new RegExp(`key: '${feature}',[\\s\\S]*?pathHint: '([^\\r\\n]*)',`))?.[1];
+      expect(hint, feature).toContain('each extra Claude Code config directory');
+    }
+  });
+
   it('names every configured agent in the integration toggle, in every locale (#259)', () => {
     const dir = path.resolve(__dirname, '../../src/renderer/i18n/locales');
     const locales = fs.readdirSync(dir).filter((f) => f.endsWith('.ts'));

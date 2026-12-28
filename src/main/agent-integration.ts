@@ -33,6 +33,12 @@
  * That makes this module the ONLY way in. None of the `*-context.ts` writers
  * imported below (claude, opencode, kiro, omp, pi, grok, agy, qwen) may be
  * called directly from startup any more — route it through here.
+ *
+ * Claude Code's half also reaches the extra config dirs listed in
+ * `claudeConfigDirs`. `claudeConfigDirsApplied` records, per dir, the features
+ * wmux installed there, and `reconcile` removes only those: unlike `~/.claude`,
+ * no version ever wrote to a listed dir unasked, so anything unrecorded is the
+ * user's. The record is also the only trace of a dir taken off the list.
  */
 import {
   ensureClaudeContext,
@@ -73,6 +79,7 @@ import {
   removeQwenMcp,
 } from './qwen-context';
 import { setWslClaudeHooksWanted } from './wsl-claude-hooks';
+import { normalizeConfigDirEntry, resolveClaudeConfigDirs, type ClaudeConfigDirEntry } from './claude-config-dirs';
 import { loadSettings, saveSetting } from './settings-store';
 
 export type IntegrationDecision = 'unset' | 'granted' | 'declined';
@@ -97,7 +104,18 @@ export interface IntegrationConsent {
   decidedAt?: number;
 }
 
+/** What Settings shows: the decision, plus each listed config dir and its status. */
+export interface IntegrationState extends IntegrationConsent {
+  claudeConfigDirs: ClaudeConfigDirEntry[];
+}
+
 const SETTINGS_KEY = 'agentIntegration';
+const DIRS_KEY = 'claudeConfigDirs';
+const APPLIED_KEY = 'claudeConfigDirsApplied';
+
+/** The features that write into a Claude Code config dir. */
+const CLAUDE_FEATURES = ['instructions', 'hooks', 'browserMcp'] as const;
+type ClaudeFeature = (typeof CLAUDE_FEATURES)[number];
 
 /** Every feature on: what "yes" means, and what every pre-0.40 install already had. */
 const ALL_ON: Record<IntegrationFeature, boolean> = {
@@ -142,7 +160,9 @@ export const INTEGRATION_CONSENT_DETAIL =
   '  • ~/.config/opencode/plugin/wmux.js\n' +
   '      the wmux orchestrator plugin for OpenCode\n' +
   '  • ~/.claude/settings.json\n' +
-  '      a pinned chrome-devtools-mcp pointed at the browser panel instead of its own Chrome\n\n' +
+  '      a pinned chrome-devtools-mcp pointed at the browser panel instead of its own Chrome\n' +
+  '  • each extra Claude Code config directory listed in wmux\'s claudeConfigDirs setting\n' +
+  '      the same CLAUDE.md section, wmux skill, hooks and chrome-devtools-mcp entry\n\n' +
   '"Not now" asks again next launch. "Never" writes nothing and removes anything ' +
   'a previous version added. You can change this any time, feature by feature, ' +
   'in Settings → General.';
@@ -182,6 +202,10 @@ export function writeConsent(consent: IntegrationConsent): void {
   saveSetting(SETTINGS_KEY, consent);
 }
 
+export function readIntegrationState(): IntegrationState {
+  return { ...readConsent(), claudeConfigDirs: resolveClaudeConfigDirs(loadSettings()[DIRS_KEY]) };
+}
+
 /**
  * Install or take back the Hermes plugin, in the order asked (#480 review).
  * Both run Hermes's CLI once or more per profile and are not awaited, so a
@@ -198,17 +222,46 @@ export function syncHermesPlugin(enabled: boolean): Promise<void> {
   return hermesChain;
 }
 
+/**
+ * The Claude Code half of a feature. It installs into the listed config dirs and
+ * then the default one, last so that a file written in place and shared through
+ * a link ends in the default's form. It removes from the default dir only: wmux
+ * cannot tell its own entries from ones the user copied into a listed dir, so it
+ * does not remove them here; the record decides that clean-up (`reconcile`).
+ */
+function applyClaudeFeature(feature: IntegrationFeature, enabled: boolean, dirs: string[]): void {
+  const install = (ensure: (configDir?: string) => void): void => {
+    for (const dir of dirs) ensure(dir);
+    ensure();
+  };
+  switch (feature) {
+    case 'instructions':
+      if (enabled) install(ensureClaudeContext);
+      else removeClaudeContext();
+      break;
+    case 'hooks':
+      if (enabled) install(ensureClaudeHooks);
+      else removeClaudeHooks();
+      break;
+    case 'browserMcp':
+      if (enabled) install(ensureChromeDevtoolsConfig);
+      else removeChromeDevtoolsConfig();
+      break;
+  }
+}
+
 /** Apply one feature, or take it back. Split out so `applyConsent` reads as a table. */
-function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
+function applyFeature(feature: IntegrationFeature, enabled: boolean, claudeDirs: string[]): void {
+  applyClaudeFeature(feature, enabled, claudeDirs);
   switch (feature) {
     case 'instructions':
       if (enabled) {
         // Grok after Claude: it writes its rules file only when Grok would not
-        // already read the block ensureClaudeContext just put in CLAUDE.md.
-        ensureClaudeContext(); ensureOpencodeContext(); ensureKiroContext();
+        // already read the block just put in the default CLAUDE.md.
+        ensureOpencodeContext(); ensureKiroContext();
         ensureOmpContext(); ensureGrokContext(); ensureQwenContext();
       } else {
-        removeClaudeContext(); removeOpencodeContext(); removeKiroContext();
+        removeOpencodeContext(); removeKiroContext();
         removeOmpContext(); removeGrokContext(); removeQwenContext();
       }
       break;
@@ -222,8 +275,8 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       // The agy plugin likewise: it reports which conversation a pane holds,
       // the same job Claude's SessionStart hook does from this toggle.
       // Hermes's plugin may run `hermes plugins enable wmux`, so it is not awaited.
-      if (enabled) { ensureClaudeHooks(); ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); }
-      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); }
+      if (enabled) { ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); }
+      else { removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); }
       syncHermesPlugin(enabled);
       // Claude Code inside WSL distros (#428): the same hooks in each RUNNING
       // distro's ~/.claude/settings.json, in both directions. Asynchronous, and
@@ -245,8 +298,8 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       else removeOpencodePlugin();
       break;
     case 'browserMcp':
-      if (enabled) { ensureChromeDevtoolsConfig(); ensureQwenMcp(); }
-      else { removeChromeDevtoolsConfig(); removeQwenMcp(); }
+      if (enabled) ensureQwenMcp();
+      else removeQwenMcp();
       break;
   }
 }
@@ -261,12 +314,14 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
  * off. Turning a feature off in Settings has to clean up after itself, or the
  * toggle only stops future writes and leaves the current ones in place — which
  * is the same "I deleted it and it came back" complaint one level down.
+ *
+ * `claudeDirs` holds only dirs whose status is `ok` (claude-config-dirs.ts).
  */
-export function applyConsent(consent: IntegrationConsent): void {
+export function applyConsent(consent: IntegrationConsent, claudeDirs: string[] = []): void {
   if (consent.decision === 'unset') return;
   const granted = consent.decision === 'granted';
   for (const feature of INTEGRATION_FEATURES) {
-    applyFeature(feature, granted && consent.features[feature]);
+    applyFeature(feature, granted && consent.features[feature], claudeDirs);
   }
   if (granted && (consent.features.instructions || consent.features.hooks)) {
     ensurePiExtension({ instructions: consent.features.instructions, hooks: consent.features.hooks });
@@ -274,6 +329,102 @@ export function applyConsent(consent: IntegrationConsent): void {
     removePiExtension();
   }
   removePiContext();
+}
+
+/** The stored record, or nothing for whatever in it is unusable. */
+function parseApplied(raw: unknown): Map<string, ClaudeFeature[]> {
+  const applied = new Map<string, ClaudeFeature[]>();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return applied;
+  for (const [dir, features] of Object.entries(raw)) {
+    if (!Array.isArray(features)) continue;
+    const known = CLAUDE_FEATURES.filter((feature) => features.includes(feature));
+    if (known.length) applied.set(dir, known);
+  }
+  return applied;
+}
+
+function removeFromDir(feature: ClaudeFeature, dir: string): boolean {
+  switch (feature) {
+    case 'instructions':
+      return removeClaudeContext(dir);
+    case 'hooks':
+      return removeClaudeHooks(dir);
+    case 'browserMcp':
+      return removeChromeDevtoolsConfig(dir);
+  }
+}
+
+/**
+ * Remove what is recorded for a dir and no longer wanted there.
+ * Returns the features to keep on record under this path.
+ */
+function cleanUpRecordedDir(
+  recordedDir: string,
+  recorded: ClaudeFeature[],
+  on: ClaudeFeature[],
+  okDirs: string[],
+): ClaudeFeature[] {
+  const dir = normalizeConfigDirEntry(recordedDir);
+  if (dir === null) return [];
+  const failing = (features: ClaudeFeature[]) => features.filter((feature) => !removeFromDir(feature, dir));
+
+  if (okDirs.includes(recordedDir)) {
+    const failed = failing(recorded.filter((feature) => !on.includes(feature)));
+    return recorded.filter((feature) => on.includes(feature) || failed.includes(feature));
+  }
+
+  // Listed after the ok dirs, a dir that is one of them under another path comes out `duplicate`.
+  const resolved = resolveClaudeConfigDirs([...okDirs, dir]);
+  switch (resolved[resolved.length - 1].status) {
+    case 'missing':
+      return recorded;
+    case 'default':
+      // ~/.claude now leads here. Only D/.claude.json is wmux's alone (the default uses
+      // ~/.claude.json); the plugin flag this also clears is set again by the default pass.
+      return failing(recorded.filter((feature) => feature === 'browserMcp'));
+    case 'duplicate':
+      // The features still on are recorded again under the listed path.
+      return failing(recorded.filter((feature) => !on.includes(feature)));
+    default:
+      return failing(recorded);
+  }
+}
+
+/**
+ * Bring every dir in line with the decision: clean up from the record, record
+ * what is about to be written, then install. Removal comes first so that the
+ * install restores anything a dropped dir shared with a dir that stays.
+ * Scope `claude` leaves every other agent alone, for when only the list changed.
+ */
+function reconcile(consent: IntegrationConsent, scope: 'all' | 'claude'): void {
+  if (consent.decision === 'unset') return;
+  const settings = loadSettings();
+  const on = consent.decision === 'granted' ? CLAUDE_FEATURES.filter((feature) => consent.features[feature]) : [];
+  const okDirs = resolveClaudeConfigDirs(settings[DIRS_KEY]).flatMap(({ dir, status }) =>
+    status === 'ok' && dir !== null ? [dir] : [],
+  );
+  const before = parseApplied(settings[APPLIED_KEY]);
+  const after = new Map<string, ClaudeFeature[]>();
+
+  for (const [dir, recorded] of before) {
+    const kept = cleanUpRecordedDir(dir, recorded, on, okDirs);
+    if (kept.length) after.set(dir, kept);
+  }
+  for (const dir of okDirs) {
+    const features = CLAUDE_FEATURES.filter((feature) => on.includes(feature) || after.get(dir)?.includes(feature));
+    if (features.length) after.set(dir, features);
+  }
+
+  const next = Object.fromEntries(after);
+  const saved =
+    JSON.stringify(next) === JSON.stringify(Object.fromEntries(before)) || saveSetting(APPLIED_KEY, next);
+  // A write that is not on record could never be taken back.
+  const installDirs = saved ? okDirs : okDirs.filter((dir) => on.every((feature) => before.get(dir)?.includes(feature)));
+  if (scope === 'all') {
+    applyConsent(consent, installDirs);
+    return;
+  }
+  for (const feature of CLAUDE_FEATURES) applyClaudeFeature(feature, on.includes(feature), installDirs);
 }
 
 /**
@@ -331,7 +482,7 @@ export async function initAgentIntegration(parent?: Electron.BrowserWindow): Pro
     consent = { decision, features: { ...consent.features }, decidedAt: Date.now() };
     writeConsent(consent);
   }
-  applyConsent(consent);
+  reconcile(consent, 'all');
   return consent;
 }
 
@@ -341,18 +492,31 @@ export async function initAgentIntegration(parent?: Electron.BrowserWindow): Pro
  * `features` is a *sparse* patch, not a whole record — the panel sends one
  * checkbox at a time. Typing it as `Partial<IntegrationConsent>` would say a
  * caller must supply all four, which is neither true nor what the UI does.
+ *
+ * A patch that only changes `claudeConfigDirs` is not a new decision: it keeps
+ * the stored record and `decidedAt`, and reaches Claude Code's dirs only.
  */
 export function updateConsent(partial: {
   decision?: IntegrationDecision;
   features?: Partial<Record<IntegrationFeature, boolean>>;
+  claudeConfigDirs?: string[];
 }): IntegrationConsent {
+  const dirs = partial.claudeConfigDirs;
+  // Invalid entries are stored too, so a typo can be corrected instead of vanishing.
+  if (Array.isArray(dirs)) {
+    saveSetting(DIRS_KEY, dirs.flatMap((dir) => (typeof dir === 'string' && dir.trim() ? [dir.trim()] : [])));
+  }
   const current = readConsent();
+  if (dirs !== undefined && partial.decision === undefined && partial.features === undefined) {
+    reconcile(current, 'claude');
+    return current;
+  }
   const next: IntegrationConsent = {
     decision: partial.decision ?? current.decision,
     features: { ...current.features, ...(partial.features ?? {}) },
     decidedAt: Date.now(),
   };
   writeConsent(next);
-  applyConsent(next);
+  reconcile(next, 'all');
   return next;
 }

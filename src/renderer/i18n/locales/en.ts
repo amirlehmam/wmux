@@ -1069,6 +1069,13 @@ export const en = {
   'settings.integration.hooks': 'Status hooks',
   'settings.integration.orchestrator': 'Orchestrator plugin',
   'settings.integration.browserMcp': 'Browser panel for MCP',
+  'settings.integration.configDirs': 'Extra Claude Code config directories',
+  'settings.integration.configDirs.placeholder': 'One directory per line, e.g. ~/.claude-personal',
+  'settings.integration.configDirs.save': 'Save',
+  'settings.integration.configDirs.invalid': 'not an absolute local path (network paths are not supported)',
+  'settings.integration.configDirs.missing': 'folder not found',
+  'settings.integration.configDirs.default': 'same folder as ~/.claude, already set up; its own browser MCP entry is not managed',
+  'settings.integration.configDirs.duplicate': 'listed twice',
   // Sidebar — answering a blocked agent from outside its pane (issue #128)
   'workspaceRow.answerSent': 'Sent — waiting…',
   'workspaceRow.answerTitle': 'Answer without switching to this pane',

@@ -36,9 +36,20 @@ const START_MARKER = '<!-- wmux:start';
 const END_MARKER = '<!-- wmux:end -->';
 
 
-export function getClaudeMdPath(): string {
-  return path.join(os.homedir(), '.claude', 'CLAUDE.md');
+const defaultConfigDir = (): string => path.join(os.homedir(), '.claude');
+
+/** `configDir` is an extra Claude Code config dir (`CLAUDE_CONFIG_DIR`); without it, `~/.claude`. */
+export function getClaudeMdPath(configDir?: string): string {
+  return path.join(configDir ?? defaultConfigDir(), 'CLAUDE.md');
 }
+
+/** How a log line names a file or folder inside a config dir. */
+const shownPath = (configDir: string | undefined, relative: string): string =>
+  configDir !== undefined ? path.join(configDir, relative) : `~/.claude/${relative}`;
+
+/** Names an extra dir's path in a warning; the default dir's warnings keep their old text. */
+const atPath = (configDir: string | undefined, relative: string): string =>
+  configDir !== undefined ? ` at ${path.join(configDir, relative)}` : '';
 
 /** An H1 that opens a block wmux wrote before it delimited them with markers. */
 const LEGACY_HEADING = /^#\s+[ws]mux\s*$/;
@@ -150,9 +161,12 @@ function collapse(text: string): string {
  * - Updates the wmux block if it's outdated
  * - Drops marker-less copies left by older versions (they are ours, and stale)
  * - Never touches content outside the <!-- wmux:start --> / <!-- wmux:end --> markers
+ *
+ * An extra config dir gets the same, but is never created itself.
  */
-export function ensureClaudeContext(): void {
+export function ensureClaudeContext(configDir?: string): void {
   try {
+    if (configDir !== undefined && !fs.existsSync(configDir)) return;
     // Rendered rather than read: the block carries this install's absolute CLI
     // path, so a session that wmux did not spawn (and therefore has no `wmux`
     // on PATH) can still tell "not running" from "not reachable" — issue #158.
@@ -162,10 +176,11 @@ export function ensureClaudeContext(): void {
     // but only once the skill is really on disk and really ours. Otherwise the
     // full block stays inline, as before: a stub pointing at nothing is worse
     // than the 118 lines it replaced.
-    const wmuxBlock = ensureClaudeSkill(fullBlock)
-      ? buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath())
+    const wmuxBlock = ensureClaudeSkill(fullBlock, configDir)
+      ? buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath(configDir))
       : fullBlock;
-    const claudeMdPath = getClaudeMdPath();
+    const claudeMdPath = getClaudeMdPath(configDir);
+    const shown = shownPath(configDir, 'CLAUDE.md');
     const claudeDir = path.dirname(claudeMdPath);
 
     // Ensure ~/.claude/ exists
@@ -176,7 +191,7 @@ export function ensureClaudeContext(): void {
     if (!fs.existsSync(claudeMdPath)) {
       // No CLAUDE.md yet — create with just the wmux block
       fs.writeFileSync(claudeMdPath, wmuxBlock, 'utf-8');
-      console.log('[wmux] Created ~/.claude/CLAUDE.md with wmux context');
+      console.log(`[wmux] Created ${shown} with wmux context`);
       return;
     }
 
@@ -194,7 +209,7 @@ export function ensureClaudeContext(): void {
         const separator = existing.endsWith('\n') ? '\n' : '\n\n';
         fs.writeFileSync(claudeMdPath, existing + separator + wmuxBlock, 'utf-8');
       }
-      console.log('[wmux] Appended wmux context to ~/.claude/CLAUDE.md');
+      console.log(`[wmux] Appended wmux context to ${shown}`);
       return;
     }
 
@@ -202,7 +217,7 @@ export function ensureClaudeContext(): void {
       // Broken markers — replace from start marker to end of file
       const before = existing.substring(0, startIdx);
       fs.writeFileSync(claudeMdPath, before + wmuxBlock, 'utf-8');
-      console.log('[wmux] Fixed and updated wmux context in ~/.claude/CLAUDE.md');
+      console.log(`[wmux] Fixed and updated wmux context in ${shown}`);
       return;
     }
 
@@ -216,9 +231,9 @@ export function ensureClaudeContext(): void {
     const before = existing.substring(0, startIdx);
     const after = existing.substring(endIdx + END_MARKER.length);
     fs.writeFileSync(claudeMdPath, before + wmuxBlock + after, 'utf-8');
-    console.log('[wmux] Updated wmux context in ~/.claude/CLAUDE.md');
+    console.log(`[wmux] Updated wmux context in ${shown}`);
   } catch (err) {
-    console.warn('[wmux] Failed to update Claude context:', err);
+    console.warn(`[wmux] Failed to update Claude context${atPath(configDir, 'CLAUDE.md')}:`, err);
   }
 }
 
@@ -251,24 +266,29 @@ export function stripWmuxBlock(content: string): string | null {
  * nothing but that block — i.e. wmux created it — the file itself is removed,
  * since leaving an empty CLAUDE.md behind is still a file the user never asked
  * for.
+ *
+ * Returns false when the skill or CLAUDE.md could not be dealt with, so the
+ * caller can try again; "nothing to remove" is true.
  */
-export function removeClaudeContext(): void {
-  removeClaudeSkill();
+export function removeClaudeContext(configDir?: string): boolean {
+  const skillRemoved = removeClaudeSkill(configDir);
   try {
-    const claudeMdPath = getClaudeMdPath();
-    if (!fs.existsSync(claudeMdPath)) return;
+    const claudeMdPath = getClaudeMdPath(configDir);
+    if (!fs.existsSync(claudeMdPath)) return skillRemoved;
     const stripped = stripWmuxBlock(fs.readFileSync(claudeMdPath, 'utf-8'));
-    if (stripped === null) return; // no wmux block — nothing of ours to take back
+    if (stripped === null) return skillRemoved; // no wmux block — nothing of ours to take back
     if (stripped === '') fs.unlinkSync(claudeMdPath);
     else fs.writeFileSync(claudeMdPath, stripped, 'utf-8');
-    console.log('[wmux] Removed wmux context from ~/.claude/CLAUDE.md');
+    console.log(`[wmux] Removed wmux context from ${shownPath(configDir, 'CLAUDE.md')}`);
+    return skillRemoved;
   } catch (err) {
-    console.warn('[wmux] Failed to remove Claude context:', err);
+    console.warn(`[wmux] Failed to remove Claude context${atPath(configDir, 'CLAUDE.md')}:`, err);
+    return false;
   }
 }
 
-export function getClaudeSkillPath(): string {
-  return path.join(os.homedir(), '.claude', 'skills', 'wmux', 'SKILL.md');
+export function getClaudeSkillPath(configDir?: string): string {
+  return path.join(configDir ?? defaultConfigDir(), 'skills', 'wmux', 'SKILL.md');
 }
 
 const isOurSkill = (content: string): boolean => content.includes(SKILL_OWNER_MARKER);
@@ -279,9 +299,10 @@ const isOurSkill = (content: string): boolean => content.includes(SKILL_OWNER_MA
  * without our marker is the user's own skill of the same name: it is left
  * exactly as it is, and the caller falls back to the inline block.
  */
-export function ensureClaudeSkill(renderedBlock: string): boolean {
+export function ensureClaudeSkill(renderedBlock: string, configDir?: string): boolean {
   try {
-    const skillPath = getClaudeSkillPath();
+    if (configDir !== undefined && !fs.existsSync(configDir)) return false;
+    const skillPath = getClaudeSkillPath(configDir);
     const wanted = buildSkillFile(renderedBlock);
     if (fs.existsSync(skillPath)) {
       const current = fs.readFileSync(skillPath, 'utf-8');
@@ -292,29 +313,31 @@ export function ensureClaudeSkill(renderedBlock: string): boolean {
     fs.writeFileSync(skillPath, wanted, 'utf-8');
     return true;
   } catch (err) {
-    console.warn('[wmux] Failed to write the wmux skill:', err);
+    console.warn(`[wmux] Failed to write the wmux skill${atPath(configDir, 'skills')}:`, err);
     return false;
   }
 }
 
 /** The inverse: our SKILL.md, then its folder if nothing else is in it. */
-export function removeClaudeSkill(): void {
+export function removeClaudeSkill(configDir?: string): boolean {
   try {
-    const skillPath = getClaudeSkillPath();
-    if (!fs.existsSync(skillPath) || !isOurSkill(fs.readFileSync(skillPath, 'utf-8'))) return;
+    const skillPath = getClaudeSkillPath(configDir);
+    if (!fs.existsSync(skillPath) || !isOurSkill(fs.readFileSync(skillPath, 'utf-8'))) return true;
     fs.unlinkSync(skillPath);
     const dir = path.dirname(skillPath);
     if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-    console.log('[wmux] Removed the wmux skill from ~/.claude/skills');
+    console.log(`[wmux] Removed the wmux skill from ${shownPath(configDir, 'skills')}`);
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to remove the wmux skill:', err);
+    console.warn(`[wmux] Failed to remove the wmux skill${atPath(configDir, 'skills')}:`, err);
+    return false;
   }
 }
 
 const HOOK_MARKER = 'wmux-hook';
 
-function getSettingsPath(): string {
-  return path.join(os.homedir(), '.claude', 'settings.json');
+function getSettingsPath(configDir?: string): string {
+  return path.join(configDir ?? defaultConfigDir(), 'settings.json');
 }
 
 function getCliAbsolutePath(): string {
@@ -570,9 +593,9 @@ export function getHookScriptPath(): string {
  * Uses absolute CLI paths (not env var). Never touches non-wmux hook entries
  * (issue #53): existing user hooks in each array are preserved.
  */
-export function ensureClaudeHooks(): void {
+export function ensureClaudeHooks(configDir?: string): void {
   try {
-    const settingsPath = getSettingsPath();
+    const settingsPath = getSettingsPath(configDir);
     if (!fs.existsSync(settingsPath)) return;
 
     const raw = fs.readFileSync(settingsPath, 'utf-8');
@@ -581,31 +604,36 @@ export function ensureClaudeHooks(): void {
 
     const updated = applyWmuxHooks(settings, getHookScriptPath());
     fs.writeFileSync(settingsPath, JSON.stringify(updated, null, 2), 'utf-8');
-    console.log(`[wmux] Configured ${WMUX_HOOK_EVENTS.join('/')} hooks in ~/.claude/settings.json`);
+    console.log(`[wmux] Configured ${WMUX_HOOK_EVENTS.join('/')} hooks in ${shownPath(configDir, 'settings.json')}`);
   } catch (err) {
-    console.warn('[wmux] Failed to update Claude hooks:', err);
+    console.warn(`[wmux] Failed to update Claude hooks${atPath(configDir, 'settings.json')}:`, err);
   }
 }
 
-/** Take wmux's hooks back out of ~/.claude/settings.json, leaving user hooks (issue #132). */
-export function removeClaudeHooks(): void {
+/**
+ * Take wmux's hooks back out of ~/.claude/settings.json, leaving user hooks
+ * (issue #132). Returns false when the file could not be dealt with.
+ */
+export function removeClaudeHooks(configDir?: string): boolean {
   try {
-    const settingsPath = getSettingsPath();
-    if (!fs.existsSync(settingsPath)) return;
+    const settingsPath = getSettingsPath(configDir);
+    if (!fs.existsSync(settingsPath)) return true;
     const raw = fs.readFileSync(settingsPath, 'utf-8');
     let settings: any;
-    try { settings = JSON.parse(raw); } catch { return; }
+    try { settings = JSON.parse(raw); } catch { return false; }
 
     const updated = removeWmuxHooks(settings);
     // Compare before writing: on every launch after a decline this function runs
     // again, and rewriting an unchanged file would keep bumping its mtime for no
     // reason (and race anyone else editing it).
     const next = JSON.stringify(updated, null, 2);
-    if (next === JSON.stringify(settings, null, 2)) return;
+    if (next === JSON.stringify(settings, null, 2)) return true;
     fs.writeFileSync(settingsPath, next, 'utf-8');
-    console.log('[wmux] Removed wmux hooks from ~/.claude/settings.json');
+    console.log(`[wmux] Removed wmux hooks from ${shownPath(configDir, 'settings.json')}`);
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to remove Claude hooks:', err);
+    console.warn(`[wmux] Failed to remove Claude hooks${atPath(configDir, 'settings.json')}:`, err);
+    return false;
   }
 }
 
@@ -625,8 +653,10 @@ export function removeClaudeHooks(): void {
  * approval/policy keys (`enabledMcpjsonServers`, `allowedMcpServers`, …), which
  * is why the `enabledPlugins` half below stays exactly where it was.
  */
-function getClaudeConfigPath(): string {
-  return path.join(os.homedir(), '.claude.json');
+function getClaudeConfigPath(configDir?: string): string {
+  // The default file sits BESIDE ~/.claude, but with CLAUDE_CONFIG_DIR it is
+  // INSIDE that dir (checked on Claude Code 2.1.358).
+  return path.join(configDir ?? os.homedir(), '.claude.json');
 }
 
 /**
@@ -773,21 +803,25 @@ function writeJsonAtomic(filePath: string, value: unknown): void {
  * Claude Code has never run, and an absent file means there is no install to
  * configure either.
  */
-function syncClaudeConfigMcp(wanted: boolean): void {
+function syncClaudeConfigMcp(wanted: boolean, configDir?: string): boolean {
+  const shown = configDir !== undefined ? getClaudeConfigPath(configDir) : '~/.claude.json';
   try {
-    const configPath = getClaudeConfigPath();
+    const configPath = getClaudeConfigPath(configDir);
     const config = readJsonIfExists(configPath);
-    if (!config) return;
+    // Unreadable is a failure to retry; missing is nothing to do.
+    if (!config) return !fs.existsSync(configPath);
     const { next, changed } = wanted ? applyChromeDevtoolsMcp(config) : stripChromeDevtoolsMcp(config);
-    if (!changed) return;
+    if (!changed) return true;
     writeJsonAtomic(configPath, next);
     console.log(
       wanted
-        ? '[wmux] Configured chrome-devtools-mcp in ~/.claude.json → localhost:9222'
-        : '[wmux] Removed chrome-devtools-mcp from ~/.claude.json'
+        ? `[wmux] Configured chrome-devtools-mcp in ${shown} → localhost:9222`
+        : `[wmux] Removed chrome-devtools-mcp from ${shown}`
     );
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to update chrome-devtools-mcp in ~/.claude.json:', err);
+    console.warn(`[wmux] Failed to update chrome-devtools-mcp in ${shown}:`, err);
+    return false;
   }
 }
 
@@ -798,12 +832,12 @@ function syncClaudeConfigMcp(wanted: boolean): void {
  * existing install is cleaned up by the upgrade rather than by the user first
  * having to switch the feature off.
  */
-function syncSettingsPluginFlag(wanted: boolean): void {
+function syncSettingsPluginFlag(wanted: boolean, configDir?: string): boolean {
   const pluginKey = 'chrome-devtools-mcp@claude-plugins-official';
   try {
-    const settingsPath = getSettingsPath();
+    const settingsPath = getSettingsPath(configDir);
     const settings = readJsonIfExists(settingsPath);
-    if (!settings) return;
+    if (!settings) return !fs.existsSync(settingsPath);
 
     let changed = stripChromeDevtoolsMcp(settings).changed;
 
@@ -824,8 +858,10 @@ function syncSettingsPluginFlag(wanted: boolean): void {
     }
 
     if (changed) fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to update the chrome-devtools plugin flag:', err);
+    console.warn(`[wmux] Failed to update the chrome-devtools plugin flag${atPath(configDir, 'settings.json')}:`, err);
+    return false;
   }
 }
 
@@ -837,9 +873,9 @@ function syncSettingsPluginFlag(wanted: boolean): void {
  * server definition goes to `~/.claude.json`, the plugin flag stays in
  * `~/.claude/settings.json`.
  */
-export function ensureChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(true);
-  syncSettingsPluginFlag(true);
+export function ensureChromeDevtoolsConfig(configDir?: string): void {
+  syncClaudeConfigMcp(true, configDir);
+  syncSettingsPluginFlag(true, configDir);
 }
 
 /**
@@ -847,9 +883,11 @@ export function ensureChromeDevtoolsConfig(): void {
  * entry wmux added — from both the file it belongs in and the file older
  * releases put it in — and stop forcing the official plugin off.
  */
-export function removeChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(false);
-  syncSettingsPluginFlag(false);
+export function removeChromeDevtoolsConfig(configDir?: string): boolean {
+  // Both halves run before combining: one failing must not skip the other.
+  const mcpRemoved = syncClaudeConfigMcp(false, configDir);
+  const flagRemoved = syncSettingsPluginFlag(false, configDir);
+  return mcpRemoved && flagRemoved;
 }
 
 
