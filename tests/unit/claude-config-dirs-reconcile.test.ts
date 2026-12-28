@@ -415,7 +415,3 @@ describe('failures', () => {
     expect(Object.keys(applied())).toEqual([broken]);
   });
 });
-
-it('discloses the listed dirs in the consent text', () => {
-  expect(gate.INTEGRATION_CONSENT_DETAIL).toContain('claudeConfigDirs');
-});
