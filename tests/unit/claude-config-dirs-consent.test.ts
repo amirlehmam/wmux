@@ -94,6 +94,36 @@ describe('the consent gate and extra Claude config dirs', () => {
     expectCalls(removers, []);
   });
 
+  it('without dirs calls every writer in the same order as before the dirs', async () => {
+    const modules = await Promise.all([
+      import('../../src/main/claude-context'),
+      import('../../src/main/opencode-context'),
+      import('../../src/main/kiro-context'),
+      import('../../src/main/omp-context'),
+      import('../../src/main/grok-context'),
+      import('../../src/main/agy-context'),
+      import('../../src/main/qwen-context'),
+      import('../../src/main/pi-context'),
+      import('../../src/main/wsl-claude-hooks'),
+    ]);
+    applyConsent(consent('granted', true));
+    const calls = modules
+      .flatMap((module) => Object.entries(module))
+      .flatMap(([name, writer]) => vi.mocked(writer as () => void).mock.invocationCallOrder.map((at) => ({ name, at })))
+      .sort((a, b) => a.at - b.at)
+      .map(({ name }) => name);
+    // Hermes is left out: it is queued on a promise chain, not called in this order.
+    expect(calls).toEqual([
+      'ensureClaudeContext', 'ensureOpencodeContext', 'ensureKiroContext',
+      'ensureOmpContext', 'ensureGrokContext', 'ensureQwenContext',
+      'ensureClaudeHooks', 'ensureOmpExtension', 'ensureGrokHooks', 'ensureAgyPlugin', 'ensureQwenHooks',
+      'setWslClaudeHooksWanted',
+      'removeOrchestratorPlugin', 'ensureOpencodePlugin',
+      'ensureChromeDevtoolsConfig', 'ensureQwenMcp',
+      'ensurePiExtension', 'removePiContext',
+    ]);
+  });
+
   it('without dirs touches the default dir only, once per feature', () => {
     applyConsent(consent('granted', true));
     expectCalls(installers, [[]]);
