@@ -79,7 +79,7 @@ import {
   removeQwenMcp,
 } from './qwen-context';
 import { setWslClaudeHooksWanted } from './wsl-claude-hooks';
-import { normalizeConfigDirEntry, resolveClaudeConfigDirs } from './claude-config-dirs';
+import { normalizeConfigDirEntry, resolveClaudeConfigDirs, type ClaudeConfigDirEntry } from './claude-config-dirs';
 import { loadSettings, saveSetting } from './settings-store';
 
 export type IntegrationDecision = 'unset' | 'granted' | 'declined';
@@ -102,6 +102,11 @@ export interface IntegrationConsent {
   decision: IntegrationDecision;
   features: Record<IntegrationFeature, boolean>;
   decidedAt?: number;
+}
+
+/** What Settings shows: the decision, plus each listed config dir and its status. */
+export interface IntegrationState extends IntegrationConsent {
+  claudeConfigDirs: ClaudeConfigDirEntry[];
 }
 
 const SETTINGS_KEY = 'agentIntegration';
@@ -195,6 +200,10 @@ export function readConsent(): IntegrationConsent {
 
 export function writeConsent(consent: IntegrationConsent): void {
   saveSetting(SETTINGS_KEY, consent);
+}
+
+export function readIntegrationState(): IntegrationState {
+  return { ...readConsent(), claudeConfigDirs: resolveClaudeConfigDirs(loadSettings()[DIRS_KEY]) };
 }
 
 /**
@@ -385,8 +394,9 @@ function cleanUpRecordedDir(
  * Bring every dir in line with the decision: clean up from the record, record
  * what is about to be written, then install. Removal comes first so that the
  * install restores anything a dropped dir shared with a dir that stays.
+ * Scope `claude` leaves every other agent alone, for when only the list changed.
  */
-function reconcile(consent: IntegrationConsent): void {
+function reconcile(consent: IntegrationConsent, scope: 'all' | 'claude'): void {
   if (consent.decision === 'unset') return;
   const settings = loadSettings();
   const on = consent.decision === 'granted' ? CLAUDE_FEATURES.filter((feature) => consent.features[feature]) : [];
@@ -410,7 +420,11 @@ function reconcile(consent: IntegrationConsent): void {
     JSON.stringify(next) === JSON.stringify(Object.fromEntries(before)) || saveSetting(APPLIED_KEY, next);
   // A write that is not on record could never be taken back.
   const installDirs = saved ? okDirs : okDirs.filter((dir) => on.every((feature) => before.get(dir)?.includes(feature)));
-  applyConsent(consent, installDirs);
+  if (scope === 'all') {
+    applyConsent(consent, installDirs);
+    return;
+  }
+  for (const feature of CLAUDE_FEATURES) applyClaudeFeature(feature, on.includes(feature), installDirs);
 }
 
 /**
@@ -468,7 +482,7 @@ export async function initAgentIntegration(parent?: Electron.BrowserWindow): Pro
     consent = { decision, features: { ...consent.features }, decidedAt: Date.now() };
     writeConsent(consent);
   }
-  reconcile(consent);
+  reconcile(consent, 'all');
   return consent;
 }
 
@@ -478,18 +492,31 @@ export async function initAgentIntegration(parent?: Electron.BrowserWindow): Pro
  * `features` is a *sparse* patch, not a whole record — the panel sends one
  * checkbox at a time. Typing it as `Partial<IntegrationConsent>` would say a
  * caller must supply all four, which is neither true nor what the UI does.
+ *
+ * A patch that only changes `claudeConfigDirs` is not a new decision: it keeps
+ * the stored record and `decidedAt`, and reaches Claude Code's dirs only.
  */
 export function updateConsent(partial: {
   decision?: IntegrationDecision;
   features?: Partial<Record<IntegrationFeature, boolean>>;
+  claudeConfigDirs?: string[];
 }): IntegrationConsent {
+  const dirs = partial.claudeConfigDirs;
+  // Invalid entries are stored too, so a typo can be corrected instead of vanishing.
+  if (Array.isArray(dirs)) {
+    saveSetting(DIRS_KEY, dirs.flatMap((dir) => (typeof dir === 'string' && dir.trim() ? [dir.trim()] : [])));
+  }
   const current = readConsent();
+  if (dirs !== undefined && partial.decision === undefined && partial.features === undefined) {
+    reconcile(current, 'claude');
+    return current;
+  }
   const next: IntegrationConsent = {
     decision: partial.decision ?? current.decision,
     features: { ...current.features, ...(partial.features ?? {}) },
     decidedAt: Date.now(),
   };
   writeConsent(next);
-  reconcile(next);
+  reconcile(next, 'all');
   return next;
 }
