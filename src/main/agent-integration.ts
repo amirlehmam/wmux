@@ -198,17 +198,46 @@ export function syncHermesPlugin(enabled: boolean): Promise<void> {
   return hermesChain;
 }
 
+/**
+ * The Claude Code half of a feature. It installs into the listed config dirs and
+ * then the default one, last so that a file written in place and shared through
+ * a link ends in the default's form. It removes from the default dir only: in a
+ * listed dir the user's own entries look like wmux's, so being switched off is
+ * not proof that there is anything there for wmux to take back.
+ */
+function applyClaudeFeature(feature: IntegrationFeature, enabled: boolean, dirs: string[]): void {
+  const install = (ensure: (configDir?: string) => void): void => {
+    for (const dir of dirs) ensure(dir);
+    ensure();
+  };
+  switch (feature) {
+    case 'instructions':
+      if (enabled) install(ensureClaudeContext);
+      else removeClaudeContext();
+      break;
+    case 'hooks':
+      if (enabled) install(ensureClaudeHooks);
+      else removeClaudeHooks();
+      break;
+    case 'browserMcp':
+      if (enabled) install(ensureChromeDevtoolsConfig);
+      else removeChromeDevtoolsConfig();
+      break;
+  }
+}
+
 /** Apply one feature, or take it back. Split out so `applyConsent` reads as a table. */
-function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
+function applyFeature(feature: IntegrationFeature, enabled: boolean, claudeDirs: string[]): void {
+  applyClaudeFeature(feature, enabled, claudeDirs);
   switch (feature) {
     case 'instructions':
       if (enabled) {
         // Grok after Claude: it writes its rules file only when Grok would not
-        // already read the block ensureClaudeContext just put in CLAUDE.md.
-        ensureClaudeContext(); ensureOpencodeContext(); ensureKiroContext();
+        // already read the block just put in the default CLAUDE.md.
+        ensureOpencodeContext(); ensureKiroContext();
         ensureOmpContext(); ensureGrokContext(); ensureQwenContext();
       } else {
-        removeClaudeContext(); removeOpencodeContext(); removeKiroContext();
+        removeOpencodeContext(); removeKiroContext();
         removeOmpContext(); removeGrokContext(); removeQwenContext();
       }
       break;
@@ -222,8 +251,8 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       // The agy plugin likewise: it reports which conversation a pane holds,
       // the same job Claude's SessionStart hook does from this toggle.
       // Hermes's plugin may run `hermes plugins enable wmux`, so it is not awaited.
-      if (enabled) { ensureClaudeHooks(); ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); }
-      else { removeClaudeHooks(); removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); }
+      if (enabled) { ensureOmpExtension(); ensureGrokHooks(); ensureAgyPlugin(); ensureQwenHooks(); }
+      else { removeOmpExtension(); removeGrokHooks(); removeAgyPlugin(); removeQwenHooks(); }
       syncHermesPlugin(enabled);
       // Claude Code inside WSL distros (#428): the same hooks in each RUNNING
       // distro's ~/.claude/settings.json, in both directions. Asynchronous, and
@@ -245,8 +274,8 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       else removeOpencodePlugin();
       break;
     case 'browserMcp':
-      if (enabled) { ensureChromeDevtoolsConfig(); ensureQwenMcp(); }
-      else { removeChromeDevtoolsConfig(); removeQwenMcp(); }
+      if (enabled) ensureQwenMcp();
+      else removeQwenMcp();
       break;
   }
 }
@@ -262,11 +291,11 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
  * toggle only stops future writes and leaves the current ones in place — which
  * is the same "I deleted it and it came back" complaint one level down.
  */
-export function applyConsent(consent: IntegrationConsent): void {
+export function applyConsent(consent: IntegrationConsent, claudeDirs: string[] = []): void {
   if (consent.decision === 'unset') return;
   const granted = consent.decision === 'granted';
   for (const feature of INTEGRATION_FEATURES) {
-    applyFeature(feature, granted && consent.features[feature]);
+    applyFeature(feature, granted && consent.features[feature], claudeDirs);
   }
   if (granted && (consent.features.instructions || consent.features.hooks)) {
     ensurePiExtension({ instructions: consent.features.instructions, hooks: consent.features.hooks });
