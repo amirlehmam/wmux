@@ -336,8 +336,8 @@ export function removeClaudeSkill(configDir?: string): boolean {
 
 const HOOK_MARKER = 'wmux-hook';
 
-function getSettingsPath(): string {
-  return path.join(os.homedir(), '.claude', 'settings.json');
+function getSettingsPath(configDir?: string): string {
+  return path.join(configDir ?? defaultConfigDir(), 'settings.json');
 }
 
 function getCliAbsolutePath(): string {
@@ -593,9 +593,9 @@ export function getHookScriptPath(): string {
  * Uses absolute CLI paths (not env var). Never touches non-wmux hook entries
  * (issue #53): existing user hooks in each array are preserved.
  */
-export function ensureClaudeHooks(): void {
+export function ensureClaudeHooks(configDir?: string): void {
   try {
-    const settingsPath = getSettingsPath();
+    const settingsPath = getSettingsPath(configDir);
     if (!fs.existsSync(settingsPath)) return;
 
     const raw = fs.readFileSync(settingsPath, 'utf-8');
@@ -604,31 +604,36 @@ export function ensureClaudeHooks(): void {
 
     const updated = applyWmuxHooks(settings, getHookScriptPath());
     fs.writeFileSync(settingsPath, JSON.stringify(updated, null, 2), 'utf-8');
-    console.log(`[wmux] Configured ${WMUX_HOOK_EVENTS.join('/')} hooks in ~/.claude/settings.json`);
+    console.log(`[wmux] Configured ${WMUX_HOOK_EVENTS.join('/')} hooks in ${shownPath(configDir, 'settings.json')}`);
   } catch (err) {
-    console.warn('[wmux] Failed to update Claude hooks:', err);
+    console.warn(`[wmux] Failed to update Claude hooks${atPath(configDir, 'settings.json')}:`, err);
   }
 }
 
-/** Take wmux's hooks back out of ~/.claude/settings.json, leaving user hooks (issue #132). */
-export function removeClaudeHooks(): void {
+/**
+ * Take wmux's hooks back out of ~/.claude/settings.json, leaving user hooks
+ * (issue #132). Returns false when the file could not be dealt with.
+ */
+export function removeClaudeHooks(configDir?: string): boolean {
   try {
-    const settingsPath = getSettingsPath();
-    if (!fs.existsSync(settingsPath)) return;
+    const settingsPath = getSettingsPath(configDir);
+    if (!fs.existsSync(settingsPath)) return true;
     const raw = fs.readFileSync(settingsPath, 'utf-8');
     let settings: any;
-    try { settings = JSON.parse(raw); } catch { return; }
+    try { settings = JSON.parse(raw); } catch { return false; }
 
     const updated = removeWmuxHooks(settings);
     // Compare before writing: on every launch after a decline this function runs
     // again, and rewriting an unchanged file would keep bumping its mtime for no
     // reason (and race anyone else editing it).
     const next = JSON.stringify(updated, null, 2);
-    if (next === JSON.stringify(settings, null, 2)) return;
+    if (next === JSON.stringify(settings, null, 2)) return true;
     fs.writeFileSync(settingsPath, next, 'utf-8');
-    console.log('[wmux] Removed wmux hooks from ~/.claude/settings.json');
+    console.log(`[wmux] Removed wmux hooks from ${shownPath(configDir, 'settings.json')}`);
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to remove Claude hooks:', err);
+    console.warn(`[wmux] Failed to remove Claude hooks${atPath(configDir, 'settings.json')}:`, err);
+    return false;
   }
 }
 
@@ -648,8 +653,10 @@ export function removeClaudeHooks(): void {
  * approval/policy keys (`enabledMcpjsonServers`, `allowedMcpServers`, …), which
  * is why the `enabledPlugins` half below stays exactly where it was.
  */
-function getClaudeConfigPath(): string {
-  return path.join(os.homedir(), '.claude.json');
+function getClaudeConfigPath(configDir?: string): string {
+  // The default file sits BESIDE ~/.claude, but with CLAUDE_CONFIG_DIR it is
+  // INSIDE that dir (checked on Claude Code 2.1.358).
+  return path.join(configDir ?? os.homedir(), '.claude.json');
 }
 
 /**
@@ -796,21 +803,25 @@ function writeJsonAtomic(filePath: string, value: unknown): void {
  * Claude Code has never run, and an absent file means there is no install to
  * configure either.
  */
-function syncClaudeConfigMcp(wanted: boolean): void {
+function syncClaudeConfigMcp(wanted: boolean, configDir?: string): boolean {
+  const shown = configDir !== undefined ? getClaudeConfigPath(configDir) : '~/.claude.json';
   try {
-    const configPath = getClaudeConfigPath();
+    const configPath = getClaudeConfigPath(configDir);
     const config = readJsonIfExists(configPath);
-    if (!config) return;
+    // Unreadable is a failure to retry; missing is nothing to do.
+    if (!config) return !fs.existsSync(configPath);
     const { next, changed } = wanted ? applyChromeDevtoolsMcp(config) : stripChromeDevtoolsMcp(config);
-    if (!changed) return;
+    if (!changed) return true;
     writeJsonAtomic(configPath, next);
     console.log(
       wanted
-        ? '[wmux] Configured chrome-devtools-mcp in ~/.claude.json → localhost:9222'
-        : '[wmux] Removed chrome-devtools-mcp from ~/.claude.json'
+        ? `[wmux] Configured chrome-devtools-mcp in ${shown} → localhost:9222`
+        : `[wmux] Removed chrome-devtools-mcp from ${shown}`
     );
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to update chrome-devtools-mcp in ~/.claude.json:', err);
+    console.warn(`[wmux] Failed to update chrome-devtools-mcp in ${shown}:`, err);
+    return false;
   }
 }
 
@@ -821,12 +832,12 @@ function syncClaudeConfigMcp(wanted: boolean): void {
  * existing install is cleaned up by the upgrade rather than by the user first
  * having to switch the feature off.
  */
-function syncSettingsPluginFlag(wanted: boolean): void {
+function syncSettingsPluginFlag(wanted: boolean, configDir?: string): boolean {
   const pluginKey = 'chrome-devtools-mcp@claude-plugins-official';
   try {
-    const settingsPath = getSettingsPath();
+    const settingsPath = getSettingsPath(configDir);
     const settings = readJsonIfExists(settingsPath);
-    if (!settings) return;
+    if (!settings) return !fs.existsSync(settingsPath);
 
     let changed = stripChromeDevtoolsMcp(settings).changed;
 
@@ -847,8 +858,10 @@ function syncSettingsPluginFlag(wanted: boolean): void {
     }
 
     if (changed) fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
+    return true;
   } catch (err) {
-    console.warn('[wmux] Failed to update the chrome-devtools plugin flag:', err);
+    console.warn(`[wmux] Failed to update the chrome-devtools plugin flag${atPath(configDir, 'settings.json')}:`, err);
+    return false;
   }
 }
 
@@ -860,9 +873,9 @@ function syncSettingsPluginFlag(wanted: boolean): void {
  * server definition goes to `~/.claude.json`, the plugin flag stays in
  * `~/.claude/settings.json`.
  */
-export function ensureChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(true);
-  syncSettingsPluginFlag(true);
+export function ensureChromeDevtoolsConfig(configDir?: string): void {
+  syncClaudeConfigMcp(true, configDir);
+  syncSettingsPluginFlag(true, configDir);
 }
 
 /**
@@ -870,9 +883,11 @@ export function ensureChromeDevtoolsConfig(): void {
  * entry wmux added — from both the file it belongs in and the file older
  * releases put it in — and stop forcing the official plugin off.
  */
-export function removeChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(false);
-  syncSettingsPluginFlag(false);
+export function removeChromeDevtoolsConfig(configDir?: string): boolean {
+  // Both halves run before combining: one failing must not skip the other.
+  const mcpRemoved = syncClaudeConfigMcp(false, configDir);
+  const flagRemoved = syncSettingsPluginFlag(false, configDir);
+  return mcpRemoved && flagRemoved;
 }
 
 
